@@ -1,0 +1,77 @@
+project:
+  name: vn-alpr-traffic-counter
+  timezone: Asia/Ho_Chi_Minh
+
+paths:
+  vehicle_model: weights/vehicle_yolo.pt
+  plate_model: weights/plate_yolo.pt
+  ocr_model_dir: weights/ocr_model
+  output_dir: data/outputs
+  database: data/outputs/traffic_events.sqlite3
+
+input:
+  # mode: video | webcam | rtsp
+  mode: video
+  # For video, set a path under data/raw/. For webcam, set device_index.
+  video_path: data/raw/sample.mp4
+  device_index: 0
+  # Set RTSP URL through an environment variable when stream input is implemented.
+  rtsp_url_env: ALPR_RTSP_URL
+  reconnect_interval_seconds: 3
+  frame_stride: 1
+
+inference:
+  device: auto
+  image_size: 640
+  vehicle_confidence: 0.35
+  vehicle_iou: 0.45
+  plate_confidence: 0.35
+  plate_iou: 0.45
+  # Class names must match the selected vehicle model's class names.
+  vehicle_classes:
+    - motorcycle
+    - car
+    - bus
+    - truck
+
+tracking:
+  tracker: bytetrack
+  config_file: configs/bytetrack.yaml
+  minimum_track_age: 3
+  lost_track_buffer: 30
+
+counting:
+  # Coordinates are normalized from 0.0 to 1.0 relative to frame width/height.
+  line_start: [0.10, 0.60]
+  line_end: [0.90, 0.60]
+  direction_positive: inbound
+  direction_negative: outbound
+  anchor: bottom_center
+  count_once_per_track: true
+
+ocr:
+  engine: paddleocr
+  language: en
+  run_every_n_frames: 5
+  minimum_crop_width: 48
+  minimum_crop_height: 16
+  blur_threshold: 40.0
+  multi_frame_voting:
+    enabled: true
+    minimum_observations: 3
+    minimum_confidence: 0.50
+    maximum_observations: 12
+
+storage:
+  save_full_frame: true
+  save_plate_crop: true
+  export_csv: true
+  retention_days: null
+
+dashboard:
+  host: 127.0.0.1
+  port: 8501
+
+evaluation:
+  dataset_dir: data/processed
+  results_dir: data/outputs/evaluation

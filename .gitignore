@@ -1,0 +1,34 @@
+# Python environments and bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local credentials and editor files
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+
+# Raw data, generated results, and model weights are kept outside Git
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/outputs/*
+!data/outputs/.gitkeep
+weights/*
+!weights/ocr_model/
+weights/ocr_model/*
+!weights/ocr_model/.gitkeep
+
+# Local databases and generated media
+*.db
+*.sqlite3
+*.mp4
+*.avi
+*.mkv
+*.jpg
+*.jpeg
+*.png

@@ -1,0 +1,3 @@
+# Install the matching PaddlePaddle CPU/GPU engine separately first.
+# See the PaddleOCR installation guide linked from README.md.
+paddleocr
