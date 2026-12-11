@@ -7,7 +7,6 @@ paths:
   plate_model: weights/plate_yolo.pt
   ocr_model_dir: weights/ocr_model
   output_dir: data/outputs
-  database: data/outputs/traffic_events.sqlite3
 
 input:
   # mode: video | webcam | rtsp
@@ -63,16 +62,35 @@ counting:
 
 ocr:
   engine: paddleocr
-  language: en
+  # Pretrained PaddleOCR models, downloaded on first use to ~/.paddlex/official_models.
+  text_detection_model: PP-OCRv5_mobile_det
+  text_recognition_model: en_PP-OCRv5_mobile_rec
+  # oneDNN speeds up CPU inference; it crashes the detection model on PaddlePaddle 3.3.
+  # A model that fails with oneDNN is reloaded without it automatically.
+  detection_enable_mkldnn: false
+  recognition_enable_mkldnn: true
+  # Text pieces recognized below this score are ignored (noise such as screws or stickers).
+  minimum_piece_score: 0.30
+  # Read each track's plate at most once every N processed frames.
   run_every_n_frames: 5
+  # Crops smaller or blurrier than this are not sent to OCR.
   minimum_crop_width: 48
   minimum_crop_height: 16
   blur_threshold: 40.0
+  # Replace only look-alike characters (O/0, B/8, S/5...) where the plate layout says the
+  # position must be a digit or a letter; every replacement is recorded with the result.
+  allow_position_corrections: true
   multi_frame_voting:
     enabled: true
     minimum_observations: 3
     minimum_confidence: 0.50
     maximum_observations: 12
+
+database:
+  # PostgreSQL URL is read from this environment variable; never put the password here.
+  # Example value: postgresql://alpr:<password>@localhost:5432/alpr_traffic
+  url_env: ALPR_DATABASE_URL
+  schema: public
 
 storage:
   save_full_frame: true

@@ -4,3 +4,4 @@ streamlit
 PyYAML
 pandas
 lap>=0.5.12
+psycopg[binary]>=3.2

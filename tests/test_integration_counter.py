@@ -92,8 +92,8 @@ class CounterPipelineTest(unittest.TestCase):
     def test_demo_script_runs(self):
         output = Path(self.tmp.name) / "demo.mp4"
         result = subprocess.run(
-            [sys.executable, str(ROOT_DIR / "scripts" / "run_counter_demo.py"), "--source", str(self.video),
-             "--output", str(output), "--crops-dir", str(Path(self.tmp.name) / "crops")]
+            [sys.executable, str(ROOT_DIR / "scripts" / "run_pipeline.py"), "--source", str(self.video),
+             "--output", str(output), "--crops-dir", str(Path(self.tmp.name) / "crops"), "--no-db"]
             + ([] if (ROOT_DIR / CONFIG["paths"]["plate_model"]).is_file() else ["--no-plates"]),
             capture_output=True, text=True, timeout=600,
         )

@@ -111,8 +111,8 @@ class PlatePipelineTest(unittest.TestCase):
         self._make_video(video)
         crops = Path(self.tmp.name) / "crops"
         result = subprocess.run(
-            [sys.executable, str(ROOT_DIR / "scripts" / "run_counter_demo.py"), "--source", str(video),
-             "--output", str(Path(self.tmp.name) / "demo.mp4"), "--crops-dir", str(crops)],
+            [sys.executable, str(ROOT_DIR / "scripts" / "run_pipeline.py"), "--source", str(video),
+             "--output", str(Path(self.tmp.name) / "demo.mp4"), "--crops-dir", str(crops), "--no-db"],
             capture_output=True, text=True, timeout=600,
         )
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])

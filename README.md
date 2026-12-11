@@ -4,18 +4,44 @@
 
 ## Trạng thái
 
-Đã có: đặc tả yêu cầu, cấu hình, dashboard khởi tạo, model phát hiện biển số và các bước 1–4 của pipeline: đọc video/webcam/RTSP (`src/input`), phát hiện xe (`src/detectors/vehicle_detector.py`), tracking ByteTrack (`src/tracker`), đếm xe qua vạch ảo (`src/counter`) và phát hiện biển số trong từng xe, gắn với Track ID (`src/detectors/plate_detector.py`). OCR, lưu trữ, vẽ kết quả đầy đủ và dashboard xử lý video sẽ được triển khai ở các bước tiếp theo.
+Pipeline đã đủ các bước: đọc video/webcam/RTSP (`src/input`), phát hiện xe (`src/detectors/vehicle_detector.py`), tracking ByteTrack (`src/tracker`), đếm xe qua vạch ảo (`src/counter`), phát hiện biển số trong từng xe, gắn với Track ID (`src/detectors/plate_detector.py`), đọc biển số bằng PaddleOCR với chuẩn hóa biển Việt Nam và bỏ phiếu nhiều khung hình (`src/ocr`), lưu phiên, sự kiện, biển số và ảnh bằng chứng vào PostgreSQL (`src/database`), vẽ kết quả lên video (`src/visualization`), ghép tất cả trong `src/pipeline.py`, kèm dashboard Streamlit (`app/dashboard.py`). Phần còn lại là đánh giá trên video kiểm thử có nhãn (`scripts/evaluate.py`).
 
-## Chạy thử đếm xe (bước 1–4)
+## Dashboard
+
+```powershell
+python -m streamlit run app/dashboard.py
+```
+
+Trình duyệt mở `http://localhost:8501`. Tab **Xử lý video**: chọn nguồn ở thanh bên trái (video trong `data/raw/`, tải video lên, webcam hoặc RTSP), kéo 4 thanh trượt để đặt vạch đếm trên khung hình xem trước và đặt tên hai chiều, chọn các bước (tìm biển, OCR, lưu database), bấm **Bắt đầu**; video có khung xe, biển số và bộ đếm hiển thị trực tiếp, bấm **Dừng** để dừng (phiên được lưu với trạng thái Đã dừng). Tab **Lịch sử & báo cáo**: các phiên đã lưu, thống kê theo chiều và loại xe, danh sách xe với biển số, ảnh đối chứng và nút tải CSV. Lần đầu bấm Bắt đầu, mô hình được nạp (khoảng 30 giây), các lần sau dùng lại. Đặt biến môi trường `ALPR_CONFIG` để dùng file cấu hình khác (ví dụ mỗi camera một file).
+
+## Chạy bằng dòng lệnh
 
 ```powershell
 python scripts/prepare_vehicle_model.py          # chép YOLOv8n (COCO: motorcycle, car, bus, truck) vào weights/vehicle_yolo.pt
-python scripts/run_counter_demo.py --source data/raw/<video>.mp4
+python scripts/run_pipeline.py --source data/raw/<video>.mp4
 ```
 
-Script ghi video có khung xe, Track ID, khung biển số, vạch đếm và bộ đếm vào `data/outputs/counter_demo.mp4`, lưu ảnh biển số rõ nhất của mỗi xe vào `data/outputs/plate_crops/<tên video>/`, rồi in số xe theo chiều và loại xe. Thêm `--show` để xem trực tiếp, `--max-frames N` để chạy ngắn, `--no-plates` để bỏ bước tìm biển số. Các tham số tìm biển số (`plate_*`) nằm trong mục `inference` của `configs/config.yaml`. Vạch đếm và nhãn chiều chỉnh trong mục `counting` của `configs/config.yaml`; đi từ `line_start` tới `line_end`, xe đi từ bên trái sang bên phải vạch được tính là `direction_positive` (với vạch ngang vẽ từ trái sang phải: xe đi xuống trong khung hình).
+Script ghi video có khung xe, Track ID, biển số, vạch đếm và bộ đếm vào `data/outputs/pipeline_output.mp4`, lưu phiên vào PostgreSQL, rồi in số xe theo chiều, loại xe và biển số của từng xe đã đếm. Thêm `--show` để xem trực tiếp (phím `q` để dừng), `--max-frames N` để chạy ngắn, `--no-ocr` để chỉ tìm biển mà không đọc, `--no-plates` để bỏ cả tìm biển và OCR, `--no-db` để không ghi database, `--crops-dir <thư mục>` để lưu thêm ảnh biển rõ nhất của mọi xe. OCR cần cài PaddlePaddle và PaddleOCR (`python -m pip install paddlepaddle` rồi `python -m pip install -r requirements-ocr.txt`); lần chạy đầu tự tải model về `~/.paddlex/official_models`. Trên Windows cần bật hỗ trợ đường dẫn dài (`LongPathsEnabled`) trước khi cài. Các tham số tìm biển số (`plate_*`) nằm trong mục `inference` của `configs/config.yaml`. Vạch đếm và nhãn chiều chỉnh trong mục `counting` của `configs/config.yaml`; đi từ `line_start` tới `line_end`, xe đi từ bên trái sang bên phải vạch được tính là `direction_positive` (với vạch ngang vẽ từ trái sang phải: xe đi xuống trong khung hình).
 
-Chạy kiểm thử:
+## Cơ sở dữ liệu PostgreSQL
+
+Sự kiện đếm xe và các phiên xử lý được lưu trong PostgreSQL (`src/database/`). Tạo database một lần bằng tài khoản `postgres` (psql sẽ hỏi mật khẩu `postgres`, rồi hỏi mật khẩu mới cho user `alpr`):
+
+```powershell
+& "<thư mục PostgreSQL>\bin\psql.exe" -h localhost -U postgres -d postgres -f src/database/create_database.sql
+```
+
+Sau đó đặt chuỗi kết nối vào biến môi trường (không ghi mật khẩu vào config hay Git), rồi mở lại terminal:
+
+```powershell
+[Environment]::SetEnvironmentVariable("ALPR_DATABASE_URL", "postgresql://alpr:<mật khẩu>@localhost:5432/<tên database>", "User")
+```
+
+Nếu mật khẩu có ký tự đặc biệt (`@ : / ? #` ...), cần mã hóa URL cho ký tự đó (ví dụ `@` thành `%40`). Tên database ở cuối URL phải đúng với database đã tạo. Bảng được định nghĩa trong `src/database/schema.sql` và được tự tạo khi chương trình kết nối.
+
+Khi chạy `scripts/run_pipeline.py`, mỗi lần chạy là một dòng trong bảng `sessions` (kèm cấu hình đã dùng). Mỗi xe qua vạch được ghi ngay vào `events` với `plate_status = 'pending'`, rồi được cập nhật biển số đã bỏ phiếu (`confirmed` / `uncertain` / `unread`) khi track kết thúc. Ảnh khung hình lúc qua vạch, ảnh biển số và file CSV nằm trong `data/outputs/sessions/session_<id>/`. Nếu mất kết nối database giữa chừng, chương trình thử kết nối lại một lần, nếu vẫn lỗi thì ghi bản ghi vào `unsaved_events.jsonl` trong thư mục phiên và tiếp tục chạy. Thêm `--no-db` để chạy mà không ghi database.
+
+Chạy kiểm thử (test PostgreSQL chạy trong schema tạm và tự xóa; bị bỏ qua nếu chưa đặt `ALPR_DATABASE_URL` hoặc `ALPR_TEST_DATABASE_URL`):
 
 ```powershell
 python -m unittest discover -s tests -t . -v
@@ -52,14 +78,6 @@ python -m pip install -r requirements.txt
 PyTorch/CUDA và PaddlePaddle phụ thuộc hệ điều hành, phiên bản Python, GPU và CUDA. Cài chúng theo hướng dẫn chính thức phù hợp với máy trước khi bật suy luận GPU hoặc OCR PaddleOCR. Xem [Ultralytics Quickstart](https://docs.ultralytics.com/quickstart/) và [PaddleOCR Installation](https://www.paddleocr.ai/main/en/version3.x/installation.html).
 
 Để cài package PaddleOCR sau khi đã cài PaddlePaddle phù hợp, chạy `python -m pip install -r requirements-ocr.txt`. PaddlePaddle được tách riêng vì cần chọn đúng bản CPU/GPU cho máy.
-
-## Chạy dashboard bộ khung
-
-```bash
-streamlit run app/dashboard.py
-```
-
-Dashboard hiện chỉ hiển thị cấu hình và trạng thái các trọng số; chưa xử lý video.
 
 ## Cấu hình
 
