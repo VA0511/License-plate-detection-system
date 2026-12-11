@@ -37,3 +37,4 @@ weights/ocr_model/*
 *.jpg
 *.jpeg
 *.png
+*.zip

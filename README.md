@@ -4,7 +4,22 @@
 
 ## Trạng thái
 
-Hiện đã có đặc tả yêu cầu, cấu trúc thư mục, cấu hình mẫu và dashboard khởi tạo. Các module nhận diện, tracking, đếm xe và OCR sẽ được triển khai ở những bước tiếp theo.
+Đã có: đặc tả yêu cầu, cấu hình, dashboard khởi tạo, model phát hiện biển số và các bước 1–4 của pipeline: đọc video/webcam/RTSP (`src/input`), phát hiện xe (`src/detectors/vehicle_detector.py`), tracking ByteTrack (`src/tracker`), đếm xe qua vạch ảo (`src/counter`) và phát hiện biển số trong từng xe, gắn với Track ID (`src/detectors/plate_detector.py`). OCR, lưu trữ, vẽ kết quả đầy đủ và dashboard xử lý video sẽ được triển khai ở các bước tiếp theo.
+
+## Chạy thử đếm xe (bước 1–4)
+
+```powershell
+python scripts/prepare_vehicle_model.py          # chép YOLOv8n (COCO: motorcycle, car, bus, truck) vào weights/vehicle_yolo.pt
+python scripts/run_counter_demo.py --source data/raw/<video>.mp4
+```
+
+Script ghi video có khung xe, Track ID, khung biển số, vạch đếm và bộ đếm vào `data/outputs/counter_demo.mp4`, lưu ảnh biển số rõ nhất của mỗi xe vào `data/outputs/plate_crops/<tên video>/`, rồi in số xe theo chiều và loại xe. Thêm `--show` để xem trực tiếp, `--max-frames N` để chạy ngắn, `--no-plates` để bỏ bước tìm biển số. Các tham số tìm biển số (`plate_*`) nằm trong mục `inference` của `configs/config.yaml`. Vạch đếm và nhãn chiều chỉnh trong mục `counting` của `configs/config.yaml`; đi từ `line_start` tới `line_end`, xe đi từ bên trái sang bên phải vạch được tính là `direction_positive` (với vạch ngang vẽ từ trái sang phải: xe đi xuống trong khung hình).
+
+Chạy kiểm thử:
+
+```powershell
+python -m unittest discover -s tests -t . -v
+```
 
 ## Yêu cầu môi trường
 

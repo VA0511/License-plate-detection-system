@@ -18,6 +18,8 @@ input:
   # Set RTSP URL through an environment variable when stream input is implemented.
   rtsp_url_env: ALPR_RTSP_URL
   reconnect_interval_seconds: 3
+  # Webcam/RTSP only: give up after this many consecutive failed reconnects.
+  max_reconnect_attempts: 5
   frame_stride: 1
 
 inference:
@@ -27,6 +29,16 @@ inference:
   vehicle_iou: 0.45
   plate_confidence: 0.35
   plate_iou: 0.45
+  # Plates are searched inside each tracked vehicle's box, not in the whole frame.
+  plate_image_size: 640
+  # Fraction of the vehicle box width/height added on each side before the search.
+  plate_vehicle_padding: 0.05
+  # Skip vehicles whose box is narrower or shorter than this (pixels).
+  plate_min_vehicle_size: 40
+  # Search plates on every Nth processed frame (1 = every frame); saves CPU time.
+  plate_every_n_frames: 2
+  # Only search plates on tracks that reached tracking.minimum_track_age.
+  plate_only_confirmed_tracks: true
   # Class names must match the selected vehicle model's class names.
   vehicle_classes:
     - motorcycle
