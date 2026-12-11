@@ -16,8 +16,13 @@ data/raw/*
 !data/raw/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+!data/processed/plate_roboflow/
+data/processed/plate_roboflow/*
+!data/processed/plate_roboflow/data.yaml
+!data/processed/plate_roboflow/README_SOURCE.md
 data/outputs/*
 !data/outputs/.gitkeep
+runs/
 weights/*
 !weights/ocr_model/
 weights/ocr_model/*

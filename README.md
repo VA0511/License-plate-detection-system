@@ -56,6 +56,18 @@ Chỉnh `configs/config.yaml` để khai báo:
 - Vị trí vạch đếm, nhãn hướng và cách đếm.
 - Thư mục đầu ra và cơ sở dữ liệu.
 
+## Dataset phát hiện biển số Roboflow
+
+Dataset `Car_Numbers` được giải nén ở `data/processed/plate_roboflow/`. Bộ dữ liệu có một lớp biển số và giữ các split `train`, `valid`, `test` do Roboflow cung cấp. `data.yaml` tại thư mục gốc dataset đã được chỉnh đường dẫn tương đối để dùng trực tiếp trong dự án; dữ liệu ảnh/nhãn được giữ local và không commit.
+
+Chạy fine-tune YOLOv8 nano sau khi đã cài PyTorch phù hợp với GPU/CPU:
+
+```powershell
+python scripts/train_plate_yolo.py
+```
+
+Script đọc tham số từ `configs/config.yaml`, lưu run trong `runs/detect/`, rồi chép `best.pt` sang `weights/plate_yolo.pt` để pipeline dùng làm model biển số. Có thể thay đổi số epoch, batch, image size và device trong cấu hình. Dữ liệu này chỉ dùng cho phát hiện vùng biển số; nó không có transcript để huấn luyện OCR. Xem `data/processed/plate_roboflow/README_SOURCE.md` để biết nguồn và giấy phép.
+
 Không lưu thông tin đăng nhập RTSP hoặc dữ liệu nhạy cảm trong Git. Nên cung cấp URL RTSP qua biến môi trường khi module đọc luồng được triển khai.
 
 ## Cấu trúc dự án

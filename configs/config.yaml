@@ -75,3 +75,15 @@ dashboard:
 evaluation:
   dataset_dir: data/processed
   results_dir: data/outputs/evaluation
+
+training:
+  plate_dataset_yaml: data/processed/plate_roboflow/data.yaml
+  plate_base_model: yolov8n.pt
+  plate_epochs: 100
+  plate_image_size: 640
+  plate_batch: 1
+  # null lets Ultralytics select an available device. Set to 'cpu' or 0 to override.
+  plate_device: null
+  workers: 0
+  run_name: plate_roboflow_v1
+  deploy_plate_weights: weights/plate_yolo.pt
