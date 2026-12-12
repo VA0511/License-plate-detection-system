@@ -161,6 +161,7 @@ class TrafficPipeline:
                     annotator = Annotator.from_counter(counter)
                     if recorder is not None:
                         recorder.set_frame_size(frame.width, frame.height)
+                        recorder.set_counting_line(counter.line_start, counter.line_end)
 
                 update = tracker.update(frame.image, frame.index)
                 crossings = counter.update(update.vehicles, frame.index, frame.position_seconds)

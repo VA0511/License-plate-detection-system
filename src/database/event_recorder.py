@@ -56,6 +56,8 @@ class EventRecorder:
         self.session_id: int | None = None
         self.session_dir: Path | None = None
         self.stats = RecorderStats()
+        self.counting_line: tuple | None = None
+        """(start, end) in pixels; drawn on evidence frames so the crossing can be checked by eye."""
         self._open_tracks: dict[int, list[int | None]] = {}
         """Counted tracks whose plate is not final yet -> their event ids (None = not stored)."""
 
@@ -162,8 +164,15 @@ class EventRecorder:
         except ValueError:
             return path.as_posix()
 
+    def set_counting_line(self, start, end) -> None:
+        self.counting_line = ((int(round(start[0])), int(round(start[1]))), (int(round(end[0])), int(round(end[1]))))
+
     def _save_frame(self, frame, event, vehicle) -> str | None:
         image = frame.image.copy()
+        if self.counting_line is not None:
+            cv2.line(image, self.counting_line[0], self.counting_line[1], (0, 230, 255), 3, cv2.LINE_AA)
+        # The point that crossed the line (bottom-centre of the box by default).
+        cv2.circle(image, (int(event.point[0]), int(event.point[1])), 7, (0, 0, 255), -1, cv2.LINE_AA)
         if vehicle is not None:
             x1, y1, x2, y2 = (int(v) for v in vehicle.bbox)
             cv2.rectangle(image, (x1, y1), (x2, y2), (0, 0, 255), 3)

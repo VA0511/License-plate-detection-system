@@ -80,11 +80,23 @@ def put_text(image: np.ndarray, text: str, origin: tuple[int, int], color=(255, 
     image[y1:y2, x1:x2] = cv2.cvtColor(np.asarray(patch), cv2.COLOR_RGB2BGR)
 
 
+def smooth_trail(points, window: int = 7) -> np.ndarray:
+    """Moving average over ``window`` points (edges padded), so detector jitter does not zigzag."""
+    pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    if len(pts) < 3 or window <= 1:
+        return pts
+    k = min(int(window), len(pts))
+    padded = np.pad(pts, ((k // 2, k - 1 - k // 2), (0, 0)), mode="edge")
+    kernel = np.ones(k) / k
+    return np.stack([np.convolve(padded[:, axis], kernel, mode="valid") for axis in range(2)], axis=1)
+
+
 class Annotator:
     """Draw pipeline results on frames for one counting-line configuration."""
 
     def __init__(self, line_start, line_end, positive_label: str = "inbound", negative_label: str = "outbound",
-                 class_colors: dict | None = None, show_trails: bool = True, highlight_frames: int = 15) -> None:
+                 class_colors: dict | None = None, show_trails: bool = True, highlight_frames: int = 15,
+                 trail_smoothing: int = 7, min_trail_length: float = 40.0) -> None:
         self.line_start = (int(round(line_start[0])), int(round(line_start[1])))
         self.line_end = (int(round(line_end[0])), int(round(line_end[1])))
         self.positive_label = positive_label
@@ -92,6 +104,9 @@ class Annotator:
         self.class_colors = {**CLASS_COLORS, **(class_colors or {})}
         self.show_trails = show_trails
         self.highlight_frames = max(0, int(highlight_frames))
+        self.trail_smoothing = int(trail_smoothing)
+        self.min_trail_length = float(min_trail_length)
+        """Trails whose smoothed start-to-end distance is shorter (a vehicle standing still) are not drawn."""
         self._recent: dict[int, tuple[int, str]] = {}  # track_id -> (frames left, direction)
 
     @classmethod
@@ -118,7 +133,11 @@ class Annotator:
         for vehicle in vehicles:
             trail = (trails or {}).get(vehicle.track_id)
             if self.show_trails and trail is not None and len(trail) > 1:
-                points = np.array([(int(x), int(y)) for x, y in trail], dtype=np.int32)
+                # Window grows with the trail (a third of it): at high frame rates jitter spans many frames.
+                smoothed = smooth_trail(trail, max(self.trail_smoothing, len(trail) // 3))
+                if float(np.hypot(*(smoothed[-1] - smoothed[0]))) < self.min_trail_length:
+                    continue  # standing (almost) still: the trail would only show box jitter
+                points = np.round(smoothed).astype(np.int32)
                 cv2.polylines(canvas, [points], False, self.color_for(vehicle.class_name), 2, cv2.LINE_AA)
         for plate in (plates or {}).values():
             x1, y1, x2, y2 = (int(v) for v in plate.bbox)

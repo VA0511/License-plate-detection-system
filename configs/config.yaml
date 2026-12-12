@@ -59,6 +59,10 @@ counting:
   direction_negative: outbound
   anchor: bottom_center
   count_once_per_track: true
+  # Dead band on both sides of the line, as a fraction of the frame height (0.015 = ~11 px at 720p).
+  # A vehicle is counted only after its anchor leaves the band on the other side, so box
+  # jitter of a stopped vehicle sitting on the line is not counted as a crossing.
+  crossing_margin: 0.015
 
 ocr:
   engine: paddleocr

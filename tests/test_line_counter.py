@@ -114,6 +114,29 @@ class LineCounterTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             LineCounter((0, 0), (0, 0))
 
+    def test_margin_ignores_jitter_of_a_stopped_vehicle(self):
+        # Anchor of a vehicle standing on the line, jittering +-6 px (like YOLO boxes in a traffic jam).
+        jitter = [(100, 100 + d) for d in (-6, 5, -4, 6, -5, 4, -6, 6) * 5]
+        self.assertEqual(len(run(make_counter(), 1, jitter)), 1)  # without margin: noise counted as a crossing
+        self.assertEqual(run(make_counter(margin=10), 1, jitter), [])
+
+    def test_margin_still_counts_real_crossing_once(self):
+        counter = make_counter(margin=10)
+        path = [(100, y) for y in range(70, 140, 3)] + [(100, 125), (100, 131), (100, 126)]
+        events = run(counter, 1, path)
+        self.assertEqual(len(events), 1)
+        self.assertGreater(events[0].point[1], 110)  # counted only after leaving the band below the line
+
+    def test_margin_from_config_scales_with_frame_height(self):
+        counter = LineCounter.from_config({"line_start": [0.0, 0.5], "line_end": [1.0, 0.5], "crossing_margin": 0.02},
+                                          frame_width=1280, frame_height=720)
+        self.assertAlmostEqual(counter.margin, 14.4)
+        self.assertEqual(counter.side_of((640, 370)), 0)
+        self.assertEqual(counter.side_of((640, 380)), 1)
+        self.assertAlmostEqual(counter.distance_to_line((640, 300)), -60.0)
+        with self.assertRaises(ValueError):
+            make_counter(margin=-1)
+
     def test_forget_and_reset(self):
         counter = make_counter()
         run(counter, 1, [(100, 80), (100, 120)])

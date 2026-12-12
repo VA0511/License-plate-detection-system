@@ -68,6 +68,24 @@ class AnnotatorTest(unittest.TestCase):
         self.assertEqual((annotator.positive_label, annotator.line_end), ("in", (200, 100)))
         Annotator((50, 50), (50, 50)).draw_line_preview(self.image)  # zero-length line must not crash
 
+    def test_trail_of_stopped_vehicle_is_not_drawn(self):
+        jitter = [(300 + dx, 250 + dy) for dx, dy in ((0, 0), (5, -3), (-4, 4), (6, -2), (-5, 3), (3, -4)) * 8]
+        vehicle = [Vehicle(1, (250, 150, 350, 250))]
+        with_trail = self.annotator.draw(self.image, vehicle, trails={1: jitter})
+        without = self.annotator.draw(self.image, vehicle)
+        self.assertTrue((with_trail == without).all())
+
+    def test_moving_trail_is_smoothed(self):
+        from src.visualization.annotator import smooth_trail
+
+        zigzag = [(300 + (6 if i % 2 else -6), 100 + 4 * i) for i in range(40)]
+        smoothed = smooth_trail(zigzag, 7)
+        self.assertEqual(smoothed.shape, (40, 2))
+        self.assertLess(np.abs(np.diff(smoothed[3:-3, 0])).max(), 3)  # sideways zigzag mostly removed
+        self.assertAlmostEqual(smoothed[20, 1], 180, delta=1)  # forward motion kept
+        out = self.annotator.draw(self.image, [Vehicle(1, (250, 200, 350, 260))], trails={1: zigzag})
+        self.assertFalse((out[100:250, 290:310] == 90).all())  # trail drawn
+
     def test_label_near_top_edge_goes_below_box(self):
         out = self.annotator.draw(self.image, [Vehicle(1, (100, 0, 200, 80))])
         self.assertFalse((out[85:100, 100:200] == 90).all())

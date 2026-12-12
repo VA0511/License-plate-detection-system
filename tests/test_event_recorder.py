@@ -122,6 +122,15 @@ class EventRecorderFakeStorageTest(unittest.TestCase):
         self.assertTrue((Path(self.tmp.name) / record.frame_image_path).is_file())
         self.assertFalse(Path(record.frame_image_path).is_absolute())  # stored relative to the project
 
+    def test_evidence_frame_shows_counting_line(self):
+        storage = FakeStorage()
+        recorder = self.make(storage)
+        recorder.set_counting_line((0, 300), (639, 300))
+        recorder.record_crossings([crossing(4)], self.frame, [Vehicle(4, (50, 60, 200, 220))])
+        saved = cv2.imread(str(Path(self.tmp.name) / storage.events[0].frame_image_path))
+        self.assertGreater(int(saved[300, 600, 1]), 150)  # yellow line pixel (BGR green channel high)
+        self.assertGreater(int(saved[200, 100, 2]), 150)  # red dot at the crossing point (100, 200)
+
         recorder.finalize_tracks([4], {4: plate(4)}, {4: vote()})
         text, status, crop_path = storage.plates[1]
         self.assertEqual((text, status), ("51F-617.12", "confirmed"))

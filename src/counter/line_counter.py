@@ -10,8 +10,11 @@ is counted as ``positive_label``; the opposite move as ``negative_label``. With 
 default horizontal line drawn left to right, a vehicle moving **down** the image
 is counted as positive.
 
-Points exactly on the line do not change a track's side, so a vehicle that stops
-on the line is still counted once when it leaves it on the other side.
+Points inside a band of ``margin`` pixels on either side of the line do not change
+a track's side (hysteresis). Detector boxes jitter by a few pixels from frame to
+frame; without the band, a vehicle standing still with its anchor near the line
+could "cross" it on noise alone. A vehicle that stops on the line is still counted
+once when it leaves the band on the other side.
 """
 
 from __future__ import annotations
@@ -84,6 +87,7 @@ class LineCounter:
         negative_label: str = "outbound",
         count_once_per_track: bool = True,
         minimum_track_age: int = 1,
+        margin: float = 0.0,
     ) -> None:
         line_start = (float(line_start[0]), float(line_start[1]))
         line_end = (float(line_end[0]), float(line_end[1]))
@@ -97,6 +101,10 @@ class LineCounter:
         self.negative_label = negative_label
         self.count_once_per_track = bool(count_once_per_track)
         self.minimum_track_age = max(1, int(minimum_track_age))
+        if margin < 0:
+            raise ValueError("Crossing margin must be >= 0.")
+        self.margin = float(margin)
+        self._length = float(((line_end[0] - line_start[0]) ** 2 + (line_end[1] - line_start[1]) ** 2) ** 0.5)
         self._states: dict[int, _TrackLineState] = {}
         self._counts: dict[str, dict[str, int]] = {positive_label: defaultdict(int), negative_label: defaultdict(int)}
         self.events: list[CrossingEvent] = []
@@ -126,13 +134,24 @@ class LineCounter:
             negative_label=counting_config.get("direction_negative", "outbound"),
             count_once_per_track=counting_config.get("count_once_per_track", True),
             minimum_track_age=minimum_track_age,
+            # crossing_margin is a fraction of the frame height (resolution independent).
+            margin=float(counting_config.get("crossing_margin", 0.0)) * frame_height,
         )
 
     # ------------------------------------------------------------------ geometry
 
+    def distance_to_line(self, point: Point) -> float:
+        """Signed perpendicular distance in pixels (positive on the positive side)."""
+        return _cross(self.line_start, self.line_end, point) / self._length
+
     def side_of(self, point: Point) -> int:
-        """+1 on the positive side, -1 on the negative side, 0 on the line."""
-        return _sign(_cross(self.line_start, self.line_end, point))
+        """+1 on the positive side, -1 on the negative side, 0 within ``margin`` of the line."""
+        distance = self.distance_to_line(point)
+        if distance > self.margin + _EPS:
+            return 1
+        if distance < -self.margin - _EPS:
+            return -1
+        return 0
 
     def _passes_through_segment(self, p: Point, q: Point) -> bool:
         """True if the step p -> q touches the counting segment (p, q on opposite sides)."""
