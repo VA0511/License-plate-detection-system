@@ -1,1 +1,0 @@
-Vẽ kết quả lên khung hình: vạch đếm có mũi tên và tên hai chiều, khung xe theo màu loại xe, Track ID, biển số đã bỏ phiếu (dấu ? khi chưa chắc), vệt di chuyển, khung biển số, xe vừa được đếm tô đỏ, bảng số xe theo chiều/loại và FPS. Chữ có dấu tiếng Việt được vẽ bằng Pillow.

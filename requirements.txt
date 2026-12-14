@@ -3,5 +3,6 @@ opencv-python
 streamlit
 PyYAML
 pandas
-lap>=0.5.12
+numpy
+scikit-image
 psycopg[binary]>=3.2

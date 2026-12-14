@@ -1,63 +1,17 @@
-# VN ALPR Traffic Counter
+# Phân tích và phục chế ảnh cũ
 
-> Bộ khung cho đề tài **Xây dựng hệ thống nhận diện biển số xe Việt Nam và đếm lưu lượng giao thông theo thời gian thực**.
+> Đề tài: **Xây dựng hệ thống phân tích và phục chế ảnh cũ**. Đặc tả yêu cầu: [docs/restoration-requirements.md](docs/restoration-requirements.md).
+> Dự án được chuyển hướng từ đề tài nhận diện biển số và đếm xe (xem [docs/requirements.md](docs/requirements.md) và lịch sử Git).
 
 ## Trạng thái
 
-Pipeline đã đủ các bước: đọc video/webcam/RTSP (`src/input`), phát hiện xe (`src/detectors/vehicle_detector.py`), tracking ByteTrack (`src/tracker`), đếm xe qua vạch ảo (`src/counter`), phát hiện biển số trong từng xe, gắn với Track ID (`src/detectors/plate_detector.py`), đọc biển số bằng PaddleOCR với chuẩn hóa biển Việt Nam và bỏ phiếu nhiều khung hình (`src/ocr`), lưu phiên, sự kiện, biển số và ảnh bằng chứng vào PostgreSQL (`src/database`), vẽ kết quả lên video (`src/visualization`), ghép tất cả trong `src/pipeline.py`, kèm dashboard Streamlit (`app/dashboard.py`). Phần còn lại là đánh giá trên video kiểm thử có nhãn (`scripts/evaluate.py`).
+- **Giai đoạn 1 (đã có):** phân tích ảnh và gợi ý bước phục chế; sửa vết xước (bộ phát hiện cổ điển + inpainting), khử nhiễu, cân bằng trắng, khôi phục tương phản, làm nét, tăng độ phân giải; dashboard Streamlit; lịch sử phục chế trong PostgreSQL; chế độ đánh giá bằng ảnh hư hỏng giả lập (PSNR/SSIM, IoU vết xước).
+- **Giai đoạn 2 (đang chuẩn bị):** mô hình phân đoạn vết xước YOLOv8-seg tự huấn luyện trên dữ liệu giả lập (script sinh dữ liệu và huấn luyện đã có, chưa có trọng số).
+- **Giai đoạn 3 (dự kiến):** mô hình có sẵn cho tăng độ phân giải, phục hồi khuôn mặt, tô màu.
 
-## Dashboard
+## Cài đặt
 
-```powershell
-python -m streamlit run app/dashboard.py
-```
-
-Trình duyệt mở `http://localhost:8501`. Tab **Xử lý video**: chọn nguồn ở thanh bên trái (video trong `data/raw/`, tải video lên, webcam hoặc RTSP), kéo 4 thanh trượt để đặt vạch đếm trên khung hình xem trước và đặt tên hai chiều, chọn các bước (tìm biển, OCR, lưu database), bấm **Bắt đầu**; video có khung xe, biển số và bộ đếm hiển thị trực tiếp, bấm **Dừng** để dừng (phiên được lưu với trạng thái Đã dừng). Tab **Lịch sử & báo cáo**: các phiên đã lưu, thống kê theo chiều và loại xe, danh sách xe với biển số, ảnh đối chứng và nút tải CSV. Lần đầu bấm Bắt đầu, mô hình được nạp (khoảng 30 giây), các lần sau dùng lại. Đặt biến môi trường `ALPR_CONFIG` để dùng file cấu hình khác (ví dụ mỗi camera một file).
-
-## Chạy bằng dòng lệnh
-
-```powershell
-python scripts/prepare_vehicle_model.py          # chép YOLOv8n (COCO: motorcycle, car, bus, truck) vào weights/vehicle_yolo.pt
-python scripts/run_pipeline.py --source data/raw/<video>.mp4
-```
-
-Script ghi video có khung xe, Track ID, biển số, vạch đếm và bộ đếm vào `data/outputs/pipeline_output.mp4`, lưu phiên vào PostgreSQL, rồi in số xe theo chiều, loại xe và biển số của từng xe đã đếm. Thêm `--show` để xem trực tiếp (phím `q` để dừng), `--max-frames N` để chạy ngắn, `--no-ocr` để chỉ tìm biển mà không đọc, `--no-plates` để bỏ cả tìm biển và OCR, `--no-db` để không ghi database, `--crops-dir <thư mục>` để lưu thêm ảnh biển rõ nhất của mọi xe. OCR cần cài PaddlePaddle và PaddleOCR (`python -m pip install paddlepaddle` rồi `python -m pip install -r requirements-ocr.txt`); lần chạy đầu tự tải model về `~/.paddlex/official_models`. Trên Windows cần bật hỗ trợ đường dẫn dài (`LongPathsEnabled`) trước khi cài. Các tham số tìm biển số (`plate_*`) nằm trong mục `inference` của `configs/config.yaml`. Vạch đếm và nhãn chiều chỉnh trong mục `counting` của `configs/config.yaml`; đi từ `line_start` tới `line_end`, xe đi từ bên trái sang bên phải vạch được tính là `direction_positive` (với vạch ngang vẽ từ trái sang phải: xe đi xuống trong khung hình).
-
-## Cơ sở dữ liệu PostgreSQL
-
-Sự kiện đếm xe và các phiên xử lý được lưu trong PostgreSQL (`src/database/`). Tạo database một lần bằng tài khoản `postgres` (psql sẽ hỏi mật khẩu `postgres`, rồi hỏi mật khẩu mới cho user `alpr`):
-
-```powershell
-& "<thư mục PostgreSQL>\bin\psql.exe" -h localhost -U postgres -d postgres -f src/database/create_database.sql
-```
-
-Sau đó đặt chuỗi kết nối vào biến môi trường (không ghi mật khẩu vào config hay Git), rồi mở lại terminal:
-
-```powershell
-[Environment]::SetEnvironmentVariable("ALPR_DATABASE_URL", "postgresql://alpr:<mật khẩu>@localhost:5432/<tên database>", "User")
-```
-
-Nếu mật khẩu có ký tự đặc biệt (`@ : / ? #` ...), cần mã hóa URL cho ký tự đó (ví dụ `@` thành `%40`). Tên database ở cuối URL phải đúng với database đã tạo. Bảng được định nghĩa trong `src/database/schema.sql` và được tự tạo khi chương trình kết nối.
-
-Khi chạy `scripts/run_pipeline.py`, mỗi lần chạy là một dòng trong bảng `sessions` (kèm cấu hình đã dùng). Mỗi xe qua vạch được ghi ngay vào `events` với `plate_status = 'pending'`, rồi được cập nhật biển số đã bỏ phiếu (`confirmed` / `uncertain` / `unread`) khi track kết thúc. Ảnh khung hình lúc qua vạch, ảnh biển số và file CSV nằm trong `data/outputs/sessions/session_<id>/`. Nếu mất kết nối database giữa chừng, chương trình thử kết nối lại một lần, nếu vẫn lỗi thì ghi bản ghi vào `unsaved_events.jsonl` trong thư mục phiên và tiếp tục chạy. Thêm `--no-db` để chạy mà không ghi database.
-
-Chạy kiểm thử (test PostgreSQL chạy trong schema tạm và tự xóa; bị bỏ qua nếu chưa đặt `ALPR_DATABASE_URL` hoặc `ALPR_TEST_DATABASE_URL`):
-
-```powershell
-python -m unittest discover -s tests -t . -v
-```
-
-## Yêu cầu môi trường
-
-- Python 3.10 hoặc 3.11.
-- Git.
-- GPU NVIDIA là tùy chọn; bản CPU có thể dùng để phát triển và chạy video nhỏ.
-
-## Cài đặt môi trường
-
-Từ thư mục gốc dự án, tạo và kích hoạt virtual environment.
-
-### Windows PowerShell
+Python 3.10–3.12. Từ thư mục gốc dự án:
 
 ```powershell
 python -m venv .venv
@@ -66,63 +20,74 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-### Linux/macOS
+Tăng độ phân giải bằng mô hình FSRCNN cần OpenCV bản contrib (`cv2.dnn_superres`) và file `FSRCNN_x2.pb`/`FSRCNN_x4.pb` trong `weights/restoration/`; nếu không có, hệ thống dùng nội suy Lanczos.
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
+## Cơ sở dữ liệu PostgreSQL (lịch sử phục chế)
 
-PyTorch/CUDA và PaddlePaddle phụ thuộc hệ điều hành, phiên bản Python, GPU và CUDA. Cài chúng theo hướng dẫn chính thức phù hợp với máy trước khi bật suy luận GPU hoặc OCR PaddleOCR. Xem [Ultralytics Quickstart](https://docs.ultralytics.com/quickstart/) và [PaddleOCR Installation](https://www.paddleocr.ai/main/en/version3.x/installation.html).
-
-Để cài package PaddleOCR sau khi đã cài PaddlePaddle phù hợp, chạy `python -m pip install -r requirements-ocr.txt`. PaddlePaddle được tách riêng vì cần chọn đúng bản CPU/GPU cho máy.
-
-## Cấu hình
-
-Chỉnh `configs/config.yaml` để khai báo:
-
-- Nguồn vào: file video, chỉ số webcam hoặc URL RTSP.
-- Đường dẫn trọng số phát hiện xe, biển số và OCR.
-- Ngưỡng confidence, kích thước ảnh và thiết bị chạy.
-- Vị trí vạch đếm, nhãn hướng và cách đếm.
-- Thư mục đầu ra và cơ sở dữ liệu.
-
-## Dataset phát hiện biển số Roboflow
-
-Dataset `Car_Numbers` được giải nén ở `data/processed/plate_roboflow/`. Bộ dữ liệu có một lớp biển số và giữ các split `train`, `valid`, `test` do Roboflow cung cấp. `data.yaml` tại thư mục gốc dataset đã được chỉnh đường dẫn tương đối để dùng trực tiếp trong dự án; dữ liệu ảnh/nhãn được giữ local và không commit.
-
-Chạy fine-tune YOLOv8 nano sau khi đã cài PyTorch phù hợp với GPU/CPU:
+Bảng `restoration_jobs` được tạo tự động khi kết nối. Trên máy mới, có thể tạo user và database bằng (psql hỏi mật khẩu `postgres`, rồi mật khẩu mới cho user `restorer`):
 
 ```powershell
-python scripts/train_plate_yolo.py
+& "<thư mục PostgreSQL>\bin\psql.exe" -h localhost -U postgres -d postgres -f src/restoration/create_database.sql
 ```
 
-Script đọc tham số từ `configs/config.yaml`, lưu run trong `runs/detect/`, rồi chép `best.pt` sang `weights/plate_yolo.pt` để pipeline dùng làm model biển số. Có thể thay đổi số epoch, batch, image size và device trong cấu hình. Dữ liệu này chỉ dùng cho phát hiện vùng biển số; nó không có transcript để huấn luyện OCR. Xem `data/processed/plate_roboflow/README_SOURCE.md` để biết nguồn và giấy phép.
+Đặt chuỗi kết nối vào biến môi trường (không ghi mật khẩu vào config hay Git), rồi đóng hẳn và mở lại VS Code/terminal:
 
-Không lưu thông tin đăng nhập RTSP hoặc dữ liệu nhạy cảm trong Git. Nên cung cấp URL RTSP qua biến môi trường khi module đọc luồng được triển khai.
+```powershell
+[Environment]::SetEnvironmentVariable("ALPR_DATABASE_URL", "postgresql://restorer:<mật khẩu>@localhost:5432/<tên database>", "User")
+```
+
+Tên database ở cuối URL phải trùng database thật. Mật khẩu có ký tự đặc biệt (`@ : / ? #`) cần mã hóa URL (ví dụ `@` → `%40`). Không đặt biến này thì dashboard vẫn chạy, chỉ không lưu lịch sử.
+
+## Chạy dashboard
+
+```powershell
+python -m streamlit run app/dashboard.py
+```
+
+Mở `http://localhost:8501`. Tab **Phục chế ảnh**: tải ảnh lên hoặc chọn ảnh mẫu, xem kết quả phân tích và gợi ý, bật/tắt và chỉnh từng bước (với bước sửa vết xước, xem trước vùng sẽ được vá), bấm **Phục chế**, so sánh trước/sau và từng bước, tải ảnh PNG. Bật **Tạo hư hỏng giả lập** để làm hỏng ảnh có kiểm soát và đo PSNR/SSIM so với ảnh gốc. Tab **Lịch sử**: xem lại, tải về, xóa các lượt đã lưu, tải CSV. Đặt biến môi trường `ALPR_CONFIG` để dùng file cấu hình khác. Có thể đặt ảnh mẫu riêng vào `data/samples/`.
+
+Các tham số mặc định và ngưỡng gợi ý nằm trong mục `restoration` của [configs/config.yaml](configs/config.yaml).
+
+## Huấn luyện mô hình vết xước (giai đoạn 2)
+
+1. Sinh dữ liệu YOLOv8-seg từ ảnh sạch (tự bỏ ảnh trông đã cũ, chia train/valid/test theo người hoặc theo ảnh gốc, mỗi vết xước một polygon):
+
+   ```powershell
+   python scripts/make_damage_dataset.py --source data/processed/vn_faces_roboflow --zip
+   ```
+
+2. Đưa `data/processed/damage_seg.zip` lên Google Drive, huấn luyện trên Colab (GPU):
+
+   ```python
+   !python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 80
+   ```
+
+3. Chép `best.pt` về `weights/restoration/damage_seg.pt`.
+
+`scripts/flag_old_photos.py` liệt kê ảnh đen trắng/ngả nâu trong một thư mục để rà soát (dùng làm ảnh cũ thật khi đánh giá).
+
+## Kiểm thử
+
+```powershell
+python -m unittest discover -s tests -t . -v
+```
+
+Test PostgreSQL chạy trong schema tạm rồi tự xóa; bị bỏ qua nếu chưa đặt `ALPR_DATABASE_URL` hoặc `ALPR_TEST_DATABASE_URL`.
 
 ## Cấu trúc dự án
 
 ```text
-configs/                  Cấu hình ứng dụng
-data/raw/                 Video/ảnh nguồn (không commit)
-data/processed/           Dữ liệu đã xử lý, gán nhãn (không commit)
-data/outputs/             Video kết quả, crop, log và cơ sở dữ liệu (không commit)
-docs/                     Đặc tả yêu cầu
-weights/                  Trọng số mô hình (không commit)
-src/detectors/            Detector phương tiện và biển số
-src/tracker/              Theo dõi đa đối tượng
-src/counter/              Đếm giao cắt vạch
-src/ocr/                  Tiền xử lý, nhận diện và hậu xử lý OCR
-src/database/             Lưu trữ sự kiện
-src/input/                Bộ đọc video/camera
-src/visualization/        Vẽ kết quả lên khung hình
-app/                      Dashboard Streamlit
-scripts/                  Huấn luyện và đánh giá
+app/dashboard.py            Dashboard Streamlit
+configs/config.yaml         Cấu hình (database, tham số và ngưỡng phục chế)
+docs/                       Đặc tả yêu cầu
+src/restoration/            Phân tích, các bước phục chế, pipeline, ảnh hỏng giả lập, chỉ số, lưu trữ, dữ liệu vết xước
+scripts/                    Sinh dữ liệu, huấn luyện, rà soát ảnh cũ
+tests/                      Kiểm thử
+data/processed/             Dataset (không commit)
+data/outputs/restoration/   Ảnh của các lượt phục chế đã lưu (không commit)
+weights/restoration/        Trọng số mô hình (không commit)
 ```
 
-## Lưu ý dữ liệu và trọng số
+## Dữ liệu và quyền riêng tư
 
-Các thư mục `data/` và `weights/` được giữ ngoài Git để tránh đưa video, biển số hoặc file model dung lượng lớn lên repository. Chỉ dùng dữ liệu có quyền sử dụng và xác định chính sách lưu trữ trước khi chạy trên camera thực tế.
+Dataset `data/processed/vn_faces_roboflow/` (Vietnamese Face Dataset v2, Roboflow Universe, giấy phép CC BY 4.0 theo người đăng) chỉ dùng làm ảnh sạch để sinh dữ liệu giả lập; ảnh là người thật nên không dùng để nhận diện danh tính và không công bố rộng. Ảnh cá nhân tải lên dashboard được lưu cục bộ và xóa được trong tab Lịch sử.

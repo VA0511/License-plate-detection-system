@@ -1,123 +1,46 @@
 project:
-  name: vn-alpr-traffic-counter
+  name: photo-restoration
   timezone: Asia/Ho_Chi_Minh
-
-paths:
-  vehicle_model: weights/vehicle_yolo.pt
-  plate_model: weights/plate_yolo.pt
-  ocr_model_dir: weights/ocr_model
-  output_dir: data/outputs
-
-input:
-  # mode: video | webcam | rtsp
-  mode: video
-  # For video, set a path under data/raw/. For webcam, set device_index.
-  video_path: data/raw/sample.mp4
-  device_index: 0
-  # Set RTSP URL through an environment variable when stream input is implemented.
-  rtsp_url_env: ALPR_RTSP_URL
-  reconnect_interval_seconds: 3
-  # Webcam/RTSP only: give up after this many consecutive failed reconnects.
-  max_reconnect_attempts: 5
-  frame_stride: 1
-
-inference:
-  device: auto
-  image_size: 640
-  vehicle_confidence: 0.35
-  vehicle_iou: 0.45
-  plate_confidence: 0.35
-  plate_iou: 0.45
-  # Plates are searched inside each tracked vehicle's box, not in the whole frame.
-  plate_image_size: 640
-  # Fraction of the vehicle box width/height added on each side before the search.
-  plate_vehicle_padding: 0.05
-  # Skip vehicles whose box is narrower or shorter than this (pixels).
-  plate_min_vehicle_size: 40
-  # Search plates on every Nth processed frame (1 = every frame); saves CPU time.
-  plate_every_n_frames: 2
-  # Only search plates on tracks that reached tracking.minimum_track_age.
-  plate_only_confirmed_tracks: true
-  # Class names must match the selected vehicle model's class names.
-  vehicle_classes:
-    - motorcycle
-    - car
-    - bus
-    - truck
-
-tracking:
-  tracker: bytetrack
-  config_file: configs/bytetrack.yaml
-  minimum_track_age: 3
-  lost_track_buffer: 30
-
-counting:
-  # Coordinates are normalized from 0.0 to 1.0 relative to frame width/height.
-  line_start: [0.10, 0.60]
-  line_end: [0.90, 0.60]
-  direction_positive: inbound
-  direction_negative: outbound
-  anchor: bottom_center
-  count_once_per_track: true
-  # Dead band on both sides of the line, as a fraction of the frame height (0.015 = ~11 px at 720p).
-  # A vehicle is counted only after its anchor leaves the band on the other side, so box
-  # jitter of a stopped vehicle sitting on the line is not counted as a crossing.
-  crossing_margin: 0.015
-
-ocr:
-  engine: paddleocr
-  # Pretrained PaddleOCR models, downloaded on first use to ~/.paddlex/official_models.
-  text_detection_model: PP-OCRv5_mobile_det
-  text_recognition_model: en_PP-OCRv5_mobile_rec
-  # oneDNN speeds up CPU inference; it crashes the detection model on PaddlePaddle 3.3.
-  # A model that fails with oneDNN is reloaded without it automatically.
-  detection_enable_mkldnn: false
-  recognition_enable_mkldnn: true
-  # Text pieces recognized below this score are ignored (noise such as screws or stickers).
-  minimum_piece_score: 0.30
-  # Read each track's plate at most once every N processed frames.
-  run_every_n_frames: 5
-  # Crops smaller or blurrier than this are not sent to OCR.
-  minimum_crop_width: 48
-  minimum_crop_height: 16
-  blur_threshold: 40.0
-  # Replace only look-alike characters (O/0, B/8, S/5...) where the plate layout says the
-  # position must be a digit or a letter; every replacement is recorded with the result.
-  allow_position_corrections: true
-  multi_frame_voting:
-    enabled: true
-    minimum_observations: 3
-    minimum_confidence: 0.50
-    maximum_observations: 12
 
 database:
   # PostgreSQL URL is read from this environment variable; never put the password here.
-  # Example value: postgresql://alpr:<password>@localhost:5432/alpr_traffic
+  # Example value: postgresql://restorer:<password>@localhost:5432/photo_restoration
+  # (the variable name is kept from the earlier project so existing setups keep working)
   url_env: ALPR_DATABASE_URL
   schema: public
 
-storage:
-  save_full_frame: true
-  save_plate_crop: true
-  export_csv: true
-  retention_days: null
-
-dashboard:
-  host: 127.0.0.1
-  port: 8501
-
-evaluation:
-  dataset_dir: data/processed
-  results_dir: data/outputs/evaluation
-
-training:
-  plate_dataset_yaml: data/processed/plate_roboflow/data.yaml
-  plate_base_model: yolov8n.pt
-  plate_epochs: 100
-  plate_image_size: 640
-  plate_batch: 1
-  # null lets Ultralytics select an available device. Set to 'cpu' or 0 to override.
-  plate_device: null
-  workers: 0
-  run_name: plate_roboflow_v1
-  deploy_plate_weights: weights/plate_yolo.pt
+# Photo restoration (app/dashboard.py, docs/restoration-requirements.md).
+restoration:
+  # Photos with a longer side are shrunk before processing (keeps a step under a few seconds on CPU).
+  max_input_side: 1600
+  output_dir: data/outputs/restoration
+  # Optional models, e.g. FSRCNN_x2.pb / FSRCNN_x4.pb for upscaling (Lanczos is used without them).
+  models_dir: weights/restoration
+  # Scratch segmentation model (phase 2): dataset from scripts/make_damage_dataset.py,
+  # trained with scripts/train_damage_seg.py (on Colab), best.pt copied to `weights`.
+  damage_model:
+    dataset_yaml: data/processed/damage_seg/data.yaml
+    base_model: yolov8n-seg.pt
+    epochs: 80
+    image_size: 640
+    batch: 16
+    run_name: damage_seg_v1
+    weights: weights/restoration/damage_seg.pt
+  # Analysis thresholds that turn a measurement into a suggested step (see src/restoration/analysis.py).
+  # scratch_ratio: null = never auto-suggest repair (the classical detector also marks thin real details).
+  suggestion_thresholds:
+    blur_sharpness: 120.0
+    noise_sigma: 2.0
+    faded_range: 190.0
+    low_contrast_std: 45.0
+    color_cast: 7.0
+    scratch_ratio: null
+    low_resolution_side: 900
+  # Default parameters of each step (the dashboard starts from these).
+  defaults:
+    repair: {sensitivity: 0.5, method: telea, radius: 3}
+    denoise: {strength: 5.0}
+    white_balance: {strength: 1.0}
+    contrast: {clip_limit: 0.0, stretch: true, saturation: 1.0}
+    sharpen: {amount: 0.5, sigma: 1.2}
+    upscale: {factor: 2}
