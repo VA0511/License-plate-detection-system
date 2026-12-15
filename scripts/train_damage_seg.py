@@ -79,8 +79,12 @@ def combine_datasets(dataset_yamls: list[Path], output_dir: Path, repeats: list[
                 target.extend([str((root / entry).resolve())] * times)
         if names is None:
             names = data["names"]
+        elif len(data["names"]) != len(names):
+            sys.exit(f"Datasets have different numbers of classes: {names} vs {data['names']} ({path})")
         elif data["names"] != names:
-            sys.exit(f"Class names differ between datasets: {names} vs {data['names']} ({path})")
+            # Labels store only class indices, so equal counts are compatible; the name is cosmetic
+            # (e.g. an older synthetic dataset still called class 0 "scratch" instead of "damage").
+            print(f"WARNING: class names differ ({names} vs {data['names']} in {path}); using {names}.")
     output_dir.mkdir(parents=True, exist_ok=True)
     combined = output_dir / "combined_damage_data.yaml"
     with combined.open("w", encoding="utf-8") as handle:

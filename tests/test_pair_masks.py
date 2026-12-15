@@ -75,9 +75,20 @@ class CombineDatasetsTest(unittest.TestCase):
             self.assertEqual(len(combined["train"]), 2)
             self.assertTrue(all(Path(p).is_absolute() for p in combined["train"] + combined["val"]))
             self.assertEqual(combined["names"], {0: "damage"})
+            # Same number of classes, different name (old "scratch" export): accepted, first names kept.
             (tmp / "b" / "data.yaml").write_text("path: .\ntrain: t\nval: v\nnames:\n  0: scratch\n", encoding="utf-8")
+            renamed = yaml.safe_load(combine_datasets([tmp / "a" / "data.yaml", tmp / "b" / "data.yaml"],
+                                                      tmp / "out").read_text(encoding="utf-8"))
+            self.assertEqual(renamed["names"], {0: "damage"})
+            # A different number of classes is a real mismatch.
+            (tmp / "b" / "data.yaml").write_text("path: .\ntrain: t\nval: v\nnames:\n  0: a\n  1: b\n", encoding="utf-8")
             with self.assertRaises(SystemExit):
                 combine_datasets([tmp / "a" / "data.yaml", tmp / "b" / "data.yaml"], tmp / "out")
+            # --repeat lists a training folder several times, never the validation folder.
+            (tmp / "b" / "data.yaml").write_text("path: .\ntrain: t\nval: v\nnames:\n  0: damage\n", encoding="utf-8")
+            repeated = yaml.safe_load(combine_datasets([tmp / "a" / "data.yaml", tmp / "b" / "data.yaml"],
+                                                       tmp / "out", [1, 3]).read_text(encoding="utf-8"))
+            self.assertEqual((len(repeated["train"]), len(repeated["val"])), (4, 2))
 
 
 if __name__ == "__main__":
