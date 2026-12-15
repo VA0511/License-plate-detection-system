@@ -5,7 +5,8 @@ Run from the project folder:
 (set ALPR_CONFIG to use a config file other than configs/config.yaml)
 
 Tab "Phục chế ảnh": upload a photo (or use a sample), see the analysis and the
-suggested steps, adjust each step, preview the scratch mask, restore, compare
+suggested steps, adjust each step, preview the damage mask (trained model or classical
+detector), restore, compare
 before/after and every intermediate step, download the result. Evaluation mode
 damages a clean photo in a controlled way and reports PSNR/SSIM against it.
 Tab "Lịch sử": saved restorations from PostgreSQL, with download, delete and CSV export.
@@ -31,9 +32,10 @@ import yaml  # noqa: E402
 
 from src.restoration import operations as ops  # noqa: E402
 from src.restoration.analysis import analyze_image  # noqa: E402
+from src.restoration.damage_model import DamageModel, DetectorSettings  # noqa: E402
 from src.restoration.degrade import DegradeParams, degrade  # noqa: E402
 from src.restoration.metrics import compare, mask_iou  # noqa: E402
-from src.restoration.pipeline import STEPS, merged_params, restore  # noqa: E402
+from src.restoration.pipeline import STEPS, detect_damage, merged_params, restore  # noqa: E402
 
 CONFIG_PATH = Path(os.environ.get("ALPR_CONFIG") or ROOT_DIR / "configs" / "config.yaml")
 SAMPLE_DIRS = [ROOT_DIR / "data" / "samples"]
@@ -52,7 +54,25 @@ def restoration_config(config: dict) -> dict:
         "models_dir": models_dir if models_dir.is_absolute() else ROOT_DIR / models_dir,
         "thresholds": settings.get("suggestion_thresholds", {}),
         "defaults": settings.get("defaults", {}),
+        "detector": DetectorSettings.from_config(settings.get("damage_detector"), ROOT_DIR),
     }
+
+
+@st.cache_resource(show_spinner="Đang tải mô hình phát hiện vết hỏng...")
+def load_damage_model(detector: DetectorSettings, modified: float) -> DamageModel:
+    """Loaded once per weights file (modified: mtime, so replacing the file reloads it)."""
+    return DamageModel(detector)
+
+
+def damage_model(settings: dict) -> DamageModel | None:
+    detector = settings["detector"]
+    if detector is None or not detector.available:
+        return None
+    try:
+        return load_damage_model(detector, detector.weights.stat().st_mtime)
+    except Exception as error:  # broken/incompatible weights: keep the dashboard usable
+        st.warning(f"Không tải được mô hình {detector.weights.name}: {error}. Dùng bộ phát hiện cổ điển.")
+        return None
 
 
 def bgr_to_rgb(image: np.ndarray) -> np.ndarray:
@@ -126,7 +146,7 @@ def choose_input(config: dict, settings: dict):
 # ---------------------------------------------------------------------- restoration tab
 
 
-def step_controls(analysis, settings: dict) -> dict:
+def step_controls(analysis, settings: dict, model: DamageModel | None) -> dict:
     """Checkbox + parameters for every step; suggested steps start enabled."""
     chosen = {}
     for spec in STEPS:
@@ -137,8 +157,24 @@ def step_controls(analysis, settings: dict) -> dict:
             continue
         with st.expander(f"Tham số: {spec.title}"):
             if spec.key == "repair":
-                params["sensitivity"] = st.slider("Độ nhạy phát hiện", 0.0, 1.0, float(params["sensitivity"]), 0.05,
-                                                  key="p_sens", help="Cao hơn: bắt được vết mờ hơn nhưng dễ nhầm chi tiết ảnh.")
+                options = ["model", "classical"] if model is not None else ["classical"]
+                labels = {"model": f"Mô hình đã huấn luyện ({model.name})" if model else "",
+                          "classical": "Cổ điển (lọc trung vị)"}
+                current = params.get("detector", "model")
+                params["detector"] = st.radio("Cách tìm vết hỏng", options, horizontal=True, key="p_detector",
+                                              index=options.index(current) if current in options else 0,
+                                              format_func=labels.get)
+                if model is None:
+                    detector = settings["detector"]
+                    missing = detector.weights.name if detector else "restoration.damage_detector"
+                    st.caption(f"Chưa có mô hình ({missing}) nên dùng bộ phát hiện cổ điển.")
+                if params["detector"] == "model":
+                    params["conf"] = st.slider("Ngưỡng tin cậy", 0.05, 0.9, float(params.get("conf", 0.25)), 0.05,
+                                               key="p_conf", help="Thấp hơn: bắt thêm vết mờ/bụi nhỏ nhưng dễ vá nhầm.")
+                else:
+                    params["sensitivity"] = st.slider("Độ nhạy phát hiện", 0.0, 1.0, float(params["sensitivity"]),
+                                                      0.05, key="p_sens",
+                                                      help="Cao hơn: bắt được vết mờ hơn nhưng dễ nhầm chi tiết ảnh.")
                 params["method"] = st.radio("Phương pháp vá", ["telea", "ns"], horizontal=True, key="p_method",
                                             index=0 if params["method"] == "telea" else 1,
                                             format_func=lambda m: {"telea": "Telea", "ns": "Navier-Stokes"}[m])
@@ -200,10 +236,13 @@ def restoration_tab(config: dict, settings: dict) -> None:
             st.markdown("**Không phát hiện vấn đề rõ rệt.** Bạn vẫn có thể bật các bước bên dưới.")
 
     st.subheader("Các bước phục chế")
-    chosen = step_controls(analysis, settings)
+    model = damage_model(settings)
+    chosen = step_controls(analysis, settings, model)
+    mask, mask_source = None, "given"
     if "repair" in chosen:
-        mask = ops.detect_scratches(image, chosen["repair"]["sensitivity"])
-        caption = f"Vùng sẽ được vá (đỏ): {np.count_nonzero(mask) / mask.size * 100:.2f}% ảnh"
+        mask, mask_source = detect_damage(image, chosen["repair"], model)
+        caption = (f"Vùng sẽ được vá (đỏ, {'mô hình ' + mask_source if mask_source != 'classical' else 'cổ điển'}): "
+                   f"{np.count_nonzero(mask) / mask.size * 100:.2f}% ảnh")
         if clean is not None:
             caption += f" - IoU với vết xước thật: {mask_iou(mask, st.session_state['synthetic_mask']):.2f}"
         st.image(bgr_to_rgb(mask_overlay(image, mask)), caption=caption, width="stretch")
@@ -214,7 +253,7 @@ def restoration_tab(config: dict, settings: dict) -> None:
     if st.button("Phục chế", type="primary"):
         progress = st.progress(0.0, text="Đang phục chế...")
         keys = list(chosen)
-        result = restore(image, chosen, models_dir=settings["models_dir"],
+        result = restore(image, chosen, mask=mask, mask_source=mask_source, models_dir=settings["models_dir"],
                          progress=lambda key: progress.progress(keys.index(key) / len(keys),
                                                                 text=f"Đang chạy: {key}"))
         progress.empty()

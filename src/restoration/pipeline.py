@@ -11,11 +11,16 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
 from src.restoration import operations as ops
+
+if TYPE_CHECKING:
+    from src.restoration.damage_model import DamageModel
+
+DETECTORS = ("model", "classical")
 
 
 @dataclass(frozen=True)
@@ -27,8 +32,8 @@ class StepSpec:
 
 
 STEPS: list[StepSpec] = [
-    StepSpec("repair", "Sửa vết xước", "Tìm vết xước/đường nứt mảnh và vá lại từ vùng xung quanh.",
-             {"sensitivity": 0.5, "method": "telea", "radius": 3}),
+    StepSpec("repair", "Sửa vết xước", "Tìm vết xước/đường nứt/bụi và vá lại từ vùng xung quanh.",
+             {"detector": "model", "conf": 0.25, "sensitivity": 0.5, "method": "telea", "radius": 3}),
     StepSpec("denoise", "Khử nhiễu", "Giảm nhiễu hạt (non-local means trên độ sáng, làm mịn kênh màu).",
              {"strength": 5.0}),
     StepSpec("white_balance", "Cân bằng trắng", "Sửa ám màu (vàng, xanh) theo giả định gray-world.",
@@ -72,12 +77,29 @@ def merged_params(key: str, params: dict | None, config_defaults: dict | None = 
     return {**STEPS_BY_KEY[key].defaults, **((config_defaults or {}).get(key) or {}), **(params or {})}
 
 
+def detect_damage(image: np.ndarray, params: dict, damage_model: "DamageModel | None" = None) -> tuple[np.ndarray, str]:
+    """Mask of the pixels the repair step will fill, and the name of the detector that made it.
+
+    params["detector"] == "model" uses the trained segmentation model (threshold params["conf"]);
+    without a loaded model, or with "classical", the classical detector (params["sensitivity"]) runs.
+    """
+    detector = params.get("detector", "model")
+    if detector not in DETECTORS:
+        raise ValueError(f"Unknown damage detector: {detector!r} (expected one of {DETECTORS})")
+    if detector == "model" and damage_model is not None:
+        return damage_model.detect(image, params.get("conf")), damage_model.name
+    return ops.detect_scratches(image, params["sensitivity"]), "classical"
+
+
 def restore(image: np.ndarray, settings: dict, mask: np.ndarray | None = None, models_dir: str | Path | None = None,
-            config_defaults: dict | None = None, progress: Callable[[str], None] | None = None) -> RestorationResult:
+            config_defaults: dict | None = None, progress: Callable[[str], None] | None = None,
+            damage_model: "DamageModel | None" = None, mask_source: str = "given") -> RestorationResult:
     """Run the enabled steps.
 
     settings: {step_key: params or {}} for the steps to run (missing keys are skipped);
-    mask: damage mask for the repair step (detected automatically when None).
+    mask: damage mask for the repair step (detected automatically when None, with
+    damage_model if given and params["detector"] is "model", else the classical detector);
+    mask_source: detector name stored with a given mask.
     """
     unknown = set(settings) - set(STEP_ORDER)
     if unknown:
@@ -94,7 +116,10 @@ def restore(image: np.ndarray, settings: dict, mask: np.ndarray | None = None, m
         started = time.perf_counter()
         info: dict = {}
         if key == "repair":
-            used_mask = mask if mask is not None else ops.detect_scratches(current, params["sensitivity"])
+            if mask is not None:
+                used_mask, info["detector"] = mask, mask_source
+            else:
+                used_mask, info["detector"] = detect_damage(current, params, damage_model)
             info["masked_ratio"] = round(float(np.count_nonzero(used_mask)) / used_mask.size, 5)
             output = ops.inpaint(current, used_mask, params["method"], int(params["radius"]))
         elif key == "denoise":

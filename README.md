@@ -6,7 +6,7 @@
 ## Trạng thái
 
 - **Giai đoạn 1 (đã có):** phân tích ảnh và gợi ý bước phục chế; sửa vết xước (bộ phát hiện cổ điển + inpainting), khử nhiễu, cân bằng trắng, khôi phục tương phản, làm nét, tăng độ phân giải; dashboard Streamlit; lịch sử phục chế trong PostgreSQL; chế độ đánh giá bằng ảnh hư hỏng giả lập (PSNR/SSIM, IoU vết xước).
-- **Giai đoạn 2 (đang chuẩn bị):** mô hình phân đoạn vết xước YOLOv8-seg tự huấn luyện trên dữ liệu giả lập (script sinh dữ liệu và huấn luyện đã có, chưa có trọng số).
+- **Giai đoạn 2 (đã có mô hình v2):** mô hình phân đoạn vết hỏng YOLOv8-seg tự huấn luyện trên dữ liệu giả lập + 32 cặp ảnh thật OpenPhoto, dùng mặc định ở bước sửa vết xước (vẫn chọn được bộ phát hiện cổ điển). Trên 40 ảnh thật chưa dùng khi huấn luyện: IoU 0,153 (cổ điển 0,137), vá nhầm 0,05% ảnh không hỏng (cổ điển 0,48%).
 - **Giai đoạn 3 (dự kiến):** mô hình có sẵn cho tăng độ phân giải, phục hồi khuôn mặt, tô màu.
 
 ## Cài đặt
@@ -44,7 +44,7 @@ Tên database ở cuối URL phải trùng database thật. Mật khẩu có ký
 python -m streamlit run app/dashboard.py
 ```
 
-Mở `http://localhost:8501`. Tab **Phục chế ảnh**: tải ảnh lên hoặc chọn ảnh mẫu, xem kết quả phân tích và gợi ý, bật/tắt và chỉnh từng bước (với bước sửa vết xước, xem trước vùng sẽ được vá), bấm **Phục chế**, so sánh trước/sau và từng bước, tải ảnh PNG. Bật **Tạo hư hỏng giả lập** để làm hỏng ảnh có kiểm soát và đo PSNR/SSIM so với ảnh gốc. Tab **Lịch sử**: xem lại, tải về, xóa các lượt đã lưu, tải CSV. Đặt biến môi trường `ALPR_CONFIG` để dùng file cấu hình khác. Có thể đặt ảnh mẫu riêng vào `data/samples/`.
+Mở `http://localhost:8501`. Tab **Phục chế ảnh**: tải ảnh lên hoặc chọn ảnh mẫu, xem kết quả phân tích và gợi ý, bật/tắt và chỉnh từng bước (với bước sửa vết xước, chọn **mô hình đã huấn luyện** hoặc **cổ điển** và xem trước vùng sẽ được vá; mô hình lấy từ `restoration.damage_detector.weights`, nếu thiếu file thì tự dùng bộ cổ điển), bấm **Phục chế**, so sánh trước/sau và từng bước, tải ảnh PNG. Bật **Tạo hư hỏng giả lập** để làm hỏng ảnh có kiểm soát và đo PSNR/SSIM so với ảnh gốc. Tab **Lịch sử**: xem lại, tải về, xóa các lượt đã lưu, tải CSV. Đặt biến môi trường `ALPR_CONFIG` để dùng file cấu hình khác. Có thể đặt ảnh mẫu riêng vào `data/samples/`.
 
 Các tham số mặc định và ngưỡng gợi ý nằm trong mục `restoration` của [configs/config.yaml](configs/config.yaml).
 
@@ -69,7 +69,15 @@ Các tham số mặc định và ngưỡng gợi ý nằm trong mục `restorati
        --data data/processed/damage_seg/data.yaml data/processed/openphoto_restore/data.yaml
    ```
 
-4. Chép `best.pt` về `weights/restoration/damage_seg.pt`.
+4. Chép `best.pt` về `weights/restoration/` (ví dụ `damage_seg_v3.pt`), so sánh với mô hình đang dùng trên ảnh thật chưa dùng khi huấn luyện:
+
+   ```powershell
+   python scripts/import_openphoto.py --offset 40 --count 40 --valid 0 --output data/processed/openphoto_test
+   python scripts/evaluate_damage_model.py --dataset data/processed/openphoto_test `
+       --weights weights/restoration/damage_seg_v2.pt weights/restoration/damage_seg_v3.pt
+   ```
+
+5. Nếu mô hình mới tốt hơn, sửa `restoration.damage_detector.weights` trong `configs/config.yaml` để dashboard dùng nó.
 
 `scripts/flag_old_photos.py` liệt kê ảnh đen trắng/ngả nâu trong một thư mục để rà soát (dùng làm ảnh cũ thật khi đánh giá).
 

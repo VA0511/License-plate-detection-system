@@ -26,6 +26,16 @@ restoration:
     batch: 16
     run_name: damage_seg_v1
     weights: weights/restoration/damage_seg.pt
+  # Trained model used by the dashboard's repair step (src/restoration/damage_model.py).
+  # Kept apart from damage_model.weights so a new training run never replaces it by accident.
+  # If the file is missing the dashboard falls back to the classical detector.
+  damage_detector:
+    weights: weights/restoration/damage_seg_v2.pt
+    conf: 0.25      # default confidence threshold (adjustable in the dashboard)
+    imgsz: 640      # same size the model was trained at
+    max_det: 1000   # old photos can have hundreds of dust specks; Ultralytics' default is 300
+    dilate: 1       # px added around the mask so inpainting covers the scratch edges
+    device: cpu
   # Analysis thresholds that turn a measurement into a suggested step (see src/restoration/analysis.py).
   # scratch_ratio: null = never auto-suggest repair (the classical detector also marks thin real details).
   suggestion_thresholds:
@@ -38,7 +48,7 @@ restoration:
     low_resolution_side: 900
   # Default parameters of each step (the dashboard starts from these).
   defaults:
-    repair: {sensitivity: 0.5, method: telea, radius: 3}
+    repair: {detector: model, conf: 0.25, sensitivity: 0.5, method: telea, radius: 3}
     denoise: {strength: 5.0}
     white_balance: {strength: 1.0}
     contrast: {clip_limit: 0.0, stretch: true, saturation: 1.0}

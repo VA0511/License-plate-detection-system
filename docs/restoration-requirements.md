@@ -38,7 +38,7 @@ Kịch bản điển hình: người dùng tải ảnh lên → hệ thống hi�
 
 ### Giai đoạn 2 – mô hình tự huấn luyện
 
-- Mô hình phân đoạn vùng hư hỏng (YOLOv8-seg) huấn luyện trên dữ liệu hư hỏng giả lập (vết xước, nếp gấp, vết ố, góc rách); thay bộ phát hiện cổ điển khi có trọng số.
+- Mô hình phân đoạn vùng hư hỏng (YOLOv8-seg) huấn luyện trên dữ liệu hư hỏng giả lập (vết xước, nếp gấp, vết ố, góc rách); thay bộ phát hiện cổ điển khi có trọng số. **Đã có:** `damage_seg_v2.pt` (giả lập + OpenPhoto) là mặc định của bước sửa vết xước, cấu hình tại `restoration.damage_detector`; người dùng vẫn chọn được bộ cổ điển, thiếu trọng số thì tự dùng bộ cổ điển.
 - Vá vùng hư hỏng bằng mô hình học sâu (ví dụ LaMa) khi vùng hỏng lớn.
 
 ### Giai đoạn 3 – mô hình có sẵn (tùy chọn)
