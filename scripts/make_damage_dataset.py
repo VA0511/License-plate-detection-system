@@ -14,7 +14,6 @@ import argparse
 import csv
 import json
 import sys
-import zipfile
 from pathlib import Path
 
 import cv2
@@ -26,7 +25,7 @@ sys.path.insert(0, str(ROOT_DIR / "scripts"))
 
 from flag_old_photos import IMAGE_EXTENSIONS, classify  # noqa: E402
 from src.restoration.damage_dataset import (  # noqa: E402
-    DEFAULT_GROUP_PATTERN, group_of, random_params, split_groups, stroke_label_lines)
+    DEFAULT_GROUP_PATTERN, group_of, random_params, split_groups, stroke_label_lines, zip_folder)
 from src.restoration.degrade import degrade  # noqa: E402
 
 
@@ -95,7 +94,7 @@ def main():
             print(f"  {number + 1}/{len(usable)} photos")
 
     (args.output / "data.yaml").write_text(
-        "path: .\ntrain: train/images\nval: valid/images\ntest: test/images\n\nnames:\n  0: scratch\n", encoding="utf-8")
+        "path: .\ntrain: train/images\nval: valid/images\ntest: test/images\n\nnames:\n  0: damage\n", encoding="utf-8")
     with (args.output / "manifest.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["image", "source", "group", "split", "polygons", "params"])
         writer.writeheader()
@@ -112,18 +111,14 @@ def main():
         f"- Split by group (`{args.group_pattern}`): groups train/valid/test = "
         f"{group_counts['train']}/{group_counts['valid']}/{group_counts['test']}; "
         f"images = {counts['train']}/{counts['valid']}/{counts['test']}.\n"
-        "- One class: `scratch` (synthetic thin lines). Other damage types (creases, stains, tears) are not "
-        "generated yet.\n- manifest.csv lists the source photo and damage parameters of every image.\n",
+        "- One class: `damage` (here only synthetic thin scratches; creases, stains and tears are not generated "
+        "yet). Same class as data/processed/openphoto_restore so both can be trained together.\n- manifest.csv lists the source photo and damage parameters of every image.\n",
         encoding="utf-8")
     print(f"Done: {sum(counts.values())} images {counts}, {total_labels} scratch polygons, "
           f"{len(skipped)} photos skipped -> {args.output}")
 
     if args.zip:
-        archive = args.output.with_suffix(".zip")
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as zf:
-            for file in sorted(args.output.rglob("*")):
-                if file.is_file():
-                    zf.write(file, file.relative_to(args.output.parent).as_posix())
+        archive = zip_folder(args.output)
         print(f"Zip for Colab: {archive} ({archive.stat().st_size / 1e6:.0f} MB)")
 
 

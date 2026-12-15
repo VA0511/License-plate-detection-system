@@ -98,6 +98,18 @@ def stroke_label_lines(strokes: list, width: int, height: int, class_id: int = 0
     return lines
 
 
+def zip_folder(folder: Path) -> Path:
+    """Zip a dataset folder for Colab, storing paths with '/' (Linux unzip needs that) under its name."""
+    import zipfile
+
+    archive = folder.with_suffix(".zip")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as zf:
+        for file in sorted(folder.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(folder.parent).as_posix())
+    return archive
+
+
 def polygons_to_mask(lines: list[str], width: int, height: int) -> np.ndarray:
     """Inverse of ``yolo_seg_lines`` (used to check labels)."""
     mask = np.zeros((height, width), np.uint8)

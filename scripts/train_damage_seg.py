@@ -1,11 +1,18 @@
-"""Train the scratch segmentation model (YOLOv8-seg) on the synthetic damage dataset.
+"""Train the damage segmentation model (YOLOv8-seg).
 
 Reads defaults from the restoration.damage_model section of configs/config.yaml, trains,
-then copies best.pt to the configured weights path. Run it on Colab with a GPU
-(see README, section "Train mô hình vết xước").
+then copies best.pt to --output-weights (default: the configured weights path). Run it
+on Colab with a GPU (see README).
 
-Example:
+Examples:
+    # first model, synthetic scratches only
     python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 80
+
+    # continue from that model on synthetic + OpenPhoto, OpenPhoto repeated 20x, gentler learning rate
+    python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 40 --lr0 0.002 \\
+        --model weights/restoration/damage_seg_v1.pt \\
+        --data data/processed/damage_seg/data.yaml data/processed/openphoto_restore/data.yaml --repeat 1 20 \\
+        --name damage_seg_v2 --output-weights weights/restoration/damage_seg_v2.pt
 """
 
 import argparse
@@ -48,14 +55,55 @@ def resolve_dataset_yaml(dataset_yaml: Path, output_dir: Path) -> Path:
     return resolved
 
 
+def combine_datasets(dataset_yamls: list[Path], output_dir: Path, repeats: list[int] | None = None) -> Path:
+    """One data YAML training on several datasets: absolute train/val lists, names from the first.
+
+    ``repeats[i]`` lists dataset i's training folder that many times, so a small dataset
+    (e.g. 32 OpenPhoto pairs next to ~2000 synthetic images) is seen often enough.
+    Validation folders are never repeated.
+    """
+    repeats = repeats or [1] * len(dataset_yamls)
+    if len(repeats) != len(dataset_yamls) or min(repeats) < 1:
+        sys.exit("--repeat needs one positive number per --data file.")
+    if len(dataset_yamls) == 1 and repeats[0] == 1:
+        return resolve_dataset_yaml(dataset_yamls[0], output_dir)
+    train, val, names = [], [], None
+    for path, repeat in zip(dataset_yamls, repeats):
+        with path.open("r", encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)
+        root = Path(data.get("path") or ".")
+        root = (path.parent / root if not root.is_absolute() else root).resolve()
+        for key, target, times in (("train", train, repeat), ("val", val, 1)):
+            entries = data.get(key) or []
+            for entry in entries if isinstance(entries, list) else [entries]:
+                target.extend([str((root / entry).resolve())] * times)
+        if names is None:
+            names = data["names"]
+        elif data["names"] != names:
+            sys.exit(f"Class names differ between datasets: {names} vs {data['names']} ({path})")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    combined = output_dir / "combined_damage_data.yaml"
+    with combined.open("w", encoding="utf-8") as handle:
+        yaml.safe_dump({"train": train, "val": val, "names": names}, handle, sort_keys=False, allow_unicode=True)
+    return combined
+
+
 def main():
     with (ROOT_DIR / "configs" / "config.yaml").open("r", encoding="utf-8") as handle:
         config = yaml.safe_load(handle)
     settings = config["restoration"]["damage_model"]
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data", default=settings["dataset_yaml"])
-    parser.add_argument("--model", default=settings["base_model"])
+    parser.add_argument("--data", nargs="+", default=[settings["dataset_yaml"]],
+                        help="One or more dataset data.yaml files (same class names); they are trained together")
+    parser.add_argument("--repeat", type=int, nargs="+", default=None,
+                        help="How many times to use each --data file's training images (default 1 each)")
+    parser.add_argument("--model", default=settings["base_model"],
+                        help="Starting weights: yolov8n-seg.pt for a new model, or a trained .pt to continue")
+    parser.add_argument("--lr0", type=float, default=None,
+                        help="Initial learning rate; lower (e.g. 0.002) when continuing from a trained model")
+    parser.add_argument("--output-weights", default=settings["weights"],
+                        help="Where best.pt is copied (use a new name to keep the previous model)")
     parser.add_argument("--epochs", type=int, default=settings["epochs"])
     parser.add_argument("--imgsz", type=int, default=settings["image_size"])
     parser.add_argument("--batch", type=int, default=settings["batch"])
@@ -66,14 +114,23 @@ def main():
 
     from ultralytics import YOLO
 
-    dataset_yaml = Path(args.data) if Path(args.data).is_absolute() else ROOT_DIR / args.data
-    if not dataset_yaml.is_file():
-        sys.exit(f"Dataset not found: {dataset_yaml}\nGenerate it with scripts/make_damage_dataset.py first.")
-    resolved = resolve_dataset_yaml(dataset_yaml, ROOT_DIR / "runs" / "datasets")
+    dataset_yamls = [Path(d) if Path(d).is_absolute() else ROOT_DIR / d for d in args.data]
+    for dataset_yaml in dataset_yamls:
+        if not dataset_yaml.is_file():
+            sys.exit(f"Dataset not found: {dataset_yaml}\nGenerate it with scripts/make_damage_dataset.py "
+                     "or scripts/import_openphoto.py first.")
+    resolved = combine_datasets(dataset_yamls, ROOT_DIR / "runs" / "datasets", args.repeat)
 
-    model = YOLO(args.model)
+    starting = Path(args.model)
+    if starting.suffix == ".pt" and not starting.is_absolute() and (ROOT_DIR / starting).is_file():
+        starting = ROOT_DIR / starting
+    elif starting.parent != Path(".") and not starting.is_file():
+        sys.exit(f"Starting weights not found: {args.model}")
+    extra = {"lr0": args.lr0, "optimizer": "SGD"} if args.lr0 is not None else {}  # 'auto' would ignore lr0
+    model = YOLO(str(starting))
     model.train(
         data=str(resolved),
+        **extra,
         epochs=args.epochs,
         imgsz=args.imgsz,
         batch=args.batch,
@@ -87,7 +144,8 @@ def main():
     best = Path(model.trainer.save_dir) / "weights" / "best.pt"
     if not best.is_file():
         sys.exit(f"Training finished but best weights were not found: {best}")
-    destination = ROOT_DIR / settings["weights"]
+    destination = Path(args.output_weights)
+    destination = destination if destination.is_absolute() else ROOT_DIR / destination
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(best, destination)
     print(f"Best weights copied to: {destination}")

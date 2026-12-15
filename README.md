@@ -56,13 +56,20 @@ Các tham số mặc định và ngưỡng gợi ý nằm trong mục `restorati
    python scripts/make_damage_dataset.py --source data/processed/vn_faces_roboflow --zip
    ```
 
-2. Đưa `data/processed/damage_seg.zip` lên Google Drive, huấn luyện trên Colab (GPU):
+2. (Tùy chọn) Thêm cặp ảnh hỏng/ảnh gốc từ OpenPhoto Restore (Hugging Face, CC BY 4.0). Chỉ tải số cặp cần dùng qua API, mặt nạ hư hỏng được suy ra từ từng cặp; không commit hay phân phối lại các ảnh này:
 
-   ```python
-   !python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 80
+   ```powershell
+   python scripts/import_openphoto.py --count 40 --zip
    ```
 
-3. Chép `best.pt` về `weights/restoration/damage_seg.pt`.
+3. Đưa `data/processed/damage_seg.zip` (và `openphoto_restore.zip` nếu có) lên Google Drive, huấn luyện trên Colab (GPU):
+
+   ```python
+   !python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 80 \
+       --data data/processed/damage_seg/data.yaml data/processed/openphoto_restore/data.yaml
+   ```
+
+4. Chép `best.pt` về `weights/restoration/damage_seg.pt`.
 
 `scripts/flag_old_photos.py` liệt kê ảnh đen trắng/ngả nâu trong một thư mục để rà soát (dùng làm ảnh cũ thật khi đánh giá).
 
