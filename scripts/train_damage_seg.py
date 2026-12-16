@@ -8,11 +8,12 @@ Examples:
     # first model, synthetic scratches only
     python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 80
 
-    # continue from that model on synthetic + OpenPhoto, OpenPhoto repeated 20x, gentler learning rate
+    # continue from the current model on synthetic + OpenPhoto, OpenPhoto repeated 20x, gentler learning rate
+    # (damage_seg_v2 was made this way from the first model)
     python scripts/train_damage_seg.py --device 0 --batch 16 --epochs 40 --lr0 0.002 \\
-        --model weights/restoration/damage_seg_v1.pt \\
+        --model weights/restoration/damage_seg_v2.pt \\
         --data data/processed/damage_seg/data.yaml data/processed/openphoto_restore/data.yaml --repeat 1 20 \\
-        --name damage_seg_v2 --output-weights weights/restoration/damage_seg_v2.pt
+        --name damage_seg_v3 --output-weights weights/restoration/damage_seg_v3.pt
 """
 
 import argparse

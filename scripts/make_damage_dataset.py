@@ -7,7 +7,7 @@ group (person or source photo) -> damage every photo several times with random s
 Optionally zips the result for Colab (paths stored with '/' so Linux unzip works).
 
 Example:
-    python scripts/make_damage_dataset.py --source data/processed/vn_faces_roboflow --zip
+    python scripts/make_damage_dataset.py --source <folder of clean photos> --zip
 """
 
 import argparse
@@ -21,11 +21,10 @@ import numpy as np
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR))
-sys.path.insert(0, str(ROOT_DIR / "scripts"))
 
-from flag_old_photos import IMAGE_EXTENSIONS, classify  # noqa: E402
 from src.restoration.damage_dataset import (  # noqa: E402
-    DEFAULT_GROUP_PATTERN, group_of, random_params, split_groups, stroke_label_lines, zip_folder)
+    DEFAULT_GROUP_PATTERN, IMAGE_EXTENSIONS, group_of, old_look, random_params, split_groups, stroke_label_lines,
+    zip_folder)
 from src.restoration.degrade import degrade  # noqa: E402
 
 
@@ -60,7 +59,7 @@ def main():
         if image is None:
             skipped.append((path, "unreadable"))
             continue
-        kind = classify(image)[0]
+        kind = old_look(image)
         if kind and not args.keep_old_looking:
             skipped.append((path, f"looks old ({kind})"))
             continue

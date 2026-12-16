@@ -17,7 +17,25 @@ import numpy as np
 
 from src.restoration.degrade import DegradeParams
 
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 DEFAULT_GROUP_PATTERN = r"^(.*?)_\d{3,}"  # Roboflow face export: "Bui_Anh_Chung_000034_jpg.rf...." -> person
+
+
+def old_look(image: np.ndarray) -> str | None:
+    """'grayscale' or 'sepia' when a photo already looks old, else None.
+
+    Such photos must not be damaged synthetically: their real damage would be unlabelled.
+    """
+    b, g, r = (image[..., i].astype(np.int16) for i in range(3))
+    if (np.abs(b - g).mean() + np.abs(g - r).mean()) / 2 < 4:
+        return "grayscale"
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    colored = hsv[..., 1] > 20
+    hues = hsv[..., 0][colored].astype(np.float32) * 2
+    # Sepia/aged tint: weakly saturated and almost all colored pixels in the orange-brown range.
+    if float(hsv[..., 1].mean()) < 70 and hues.size and np.mean((hues >= 15) & (hues <= 50)) > 0.85:
+        return "sepia"
+    return None
 
 
 def group_of(path: Path, pattern: str | None = DEFAULT_GROUP_PATTERN) -> str:

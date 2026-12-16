@@ -24,7 +24,7 @@ restoration:
     epochs: 80
     image_size: 640
     batch: 16
-    run_name: damage_seg_v1
+    run_name: damage_seg
     weights: weights/restoration/damage_seg.pt
   # Our own trained damage detector (src/restoration/damage_model.py). Used by the repair step
   # together with the Microsoft scratch U-Net (it finds thin straight scratches and dust the U-Net misses).

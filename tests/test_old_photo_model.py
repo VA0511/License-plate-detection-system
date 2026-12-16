@@ -59,7 +59,10 @@ class NetworksTest(unittest.TestCase):
             settings = OldPhotoSettings.from_config({"weights_dir": folder, "max_side": 512}, ROOT_DIR)
             self.assertEqual(settings.max_side, 512)
             self.assertFalse(settings.available)
-            self.assertEqual(len(settings.missing_files(True)), len(WEIGHT_FILES))
+            self.assertEqual(len(settings.missing_files(True)), 4)  # scratch model: what the dashboard needs
+            self.assertEqual(len(settings.missing_files(False)), 3)  # optional no-scratch model
+            self.assertLessEqual(len(set(settings.missing_files(True) + settings.missing_files(False))),
+                                 len(WEIGHT_FILES))
             with self.assertRaises(FileNotFoundError):
                 OldPhotoRestorer(settings)
 
@@ -152,9 +155,10 @@ class PretrainedModelTest(unittest.TestCase):
         cls.restorer = OldPhotoRestorer(SETTINGS)
 
     def test_weights_load_into_the_ported_networks(self):
-        for key in ("vae_a", "vae_b_quality", "mapping_quality"):
+        for key in ("vae_a", "vae_b_scratch", "mapping_scratch", "detection"):
             self.assertIsNotNone(self.restorer._load(key))
 
+    @unittest.skipUnless(SETTINGS is not None and SETTINGS.quality_available, "optional no-scratch model not downloaded")
     def test_quality_restore_keeps_size_and_content(self):
         image = photo()
         noisy = np.clip(image + np.random.default_rng(0).normal(0, 12, image.shape), 0, 255).astype(np.uint8)

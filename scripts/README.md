@@ -1,5 +1,6 @@
 # Scripts
 
 - `make_damage_dataset.py`: sinh dữ liệu YOLOv8-seg vết xước giả lập từ ảnh sạch (có tùy chọn nén zip cho Colab).
-- `train_damage_seg.py`: huấn luyện mô hình phân đoạn vết xước, chép `best.pt` vào `weights/restoration/damage_seg.pt`.
-- `flag_old_photos.py`: liệt kê ảnh đen trắng/ngả nâu trong một thư mục để rà soát.
+- `train_damage_seg.py`: huấn luyện mô hình phân đoạn vết xước (một hoặc nhiều dataset), chép `best.pt` vào `weights/restoration/`.
+- `import_openphoto.py`: lấy một số cặp ảnh hỏng/ảnh gốc từ OpenPhoto Restore (Hugging Face) qua API, suy ra mặt nạ hư hỏng.
+- `download_old_photo_model.py`: tải trọng số mô hình huấn luyện sẵn của Microsoft (chỉ phần suy luận).

@@ -12,7 +12,7 @@ the U-Net misses). The marked pixels are filled by inpainting (Telea / Navier-St
 Microsoft restoration network ("model", which re-renders the whole photo and is ~20x slower).
 The "classical" detector finds scratches with a median filter.
 
-Measured with scripts/evaluate_restoration.py on 12 damaged photos with their clean originals
+Measured (evaluation script in the Git history) on 12 damaged photos with their clean originals
 (6 OpenPhoto, 6 synthetic): share of the damage removed, U-Net alone 60%, damage_seg_v2 alone
 59%, both 71%, classical 28%; inpainting and the network fill the same pixels about equally
 well (60% vs 56% with the U-Net mask), inpainting in ~3 s instead of ~60 s per photo on CPU.

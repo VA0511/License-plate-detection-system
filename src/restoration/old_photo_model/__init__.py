@@ -7,7 +7,7 @@ Only the learned models are used (MIT License, see LICENSE in this folder):
     patch-attention mapping also fills the detected scratches from similar parts of the photo.
 The face-enhancement stage (separate model plus dlib face detection) is not included.
 
-Weights come from scripts/download_old_photo_model.py (only the six inference files are fetched
+Weights come from scripts/download_old_photo_model.py (only the inference files are fetched
 from the 2 GB release, stored as float16). Torch is imported lazily: without the weights the rest
 of the restoration package works as before.
 
@@ -59,18 +59,24 @@ class OldPhotoSettings:
                    device=str(config.get("device", cls.device)), threads=int(config.get("threads", cls.threads)))
 
     def missing_files(self, with_scratch: bool = True) -> list[str]:
-        needed = ["vae_a", "vae_b_quality", "mapping_quality"]
-        if with_scratch:
-            needed += ["vae_b_scratch", "mapping_scratch", "detection"]
+        """Files missing for the scratch model (detection + scratch restoration) or the no-scratch model."""
+        needed = ["vae_a", "vae_b_scratch", "mapping_scratch", "detection"] if with_scratch else \
+            ["vae_a", "vae_b_quality", "mapping_quality"]
         return [WEIGHT_FILES[k] for k in needed if not (self.weights_dir / WEIGHT_FILES[k]).is_file()]
 
     @property
-    def available(self) -> bool:
+    def scratch_available(self) -> bool:
+        """Scratch detection and restoration: what the dashboard's repair step uses."""
+        return not self.missing_files(with_scratch=True)
+
+    @property
+    def quality_available(self) -> bool:
+        """Optional model for photos without scratches (download with --with-quality)."""
         return not self.missing_files(with_scratch=False)
 
     @property
-    def scratch_available(self) -> bool:
-        return not self.missing_files(with_scratch=True)
+    def available(self) -> bool:
+        return self.scratch_available or self.quality_available
 
 
 def _match_colours(source: np.ndarray, target: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -124,7 +130,7 @@ class OldPhotoRestorer:
     def __init__(self, settings: OldPhotoSettings):
         if not settings.available:
             raise FileNotFoundError(f"Old-photo model files missing in {settings.weights_dir}: "
-                                    f"{', '.join(settings.missing_files(False))} "
+                                    f"{', '.join(settings.missing_files(True))} "
                                     f"(run scripts/download_old_photo_model.py)")
         import torch
 
@@ -211,6 +217,9 @@ class OldPhotoRestorer:
         torch = self.torch
         if with_scratch and not self.settings.scratch_available:
             raise FileNotFoundError(f"Scratch model files missing: {', '.join(self.settings.missing_files(True))}")
+        if not with_scratch and not self.settings.quality_available:
+            raise FileNotFoundError(f"No-scratch model files missing: {', '.join(self.settings.missing_files(False))} "
+                                    "(scripts/download_old_photo_model.py --with-quality)")
         original_h, original_w = image.shape[:2]
         work = self._working_size(image)
         height, width = work.shape[:2]

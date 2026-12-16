@@ -1,7 +1,7 @@
 # Phân tích và phục chế ảnh cũ
 
 > Đề tài: **Xây dựng hệ thống phân tích và phục chế ảnh cũ**. Đặc tả yêu cầu: [docs/restoration-requirements.md](docs/restoration-requirements.md).
-> Dự án được chuyển hướng từ đề tài nhận diện biển số và đếm xe (xem [docs/requirements.md](docs/requirements.md) và lịch sử Git).
+> Dự án được chuyển hướng từ đề tài nhận diện biển số và đếm xe (xem lịch sử Git).
 
 ## Trạng thái
 
@@ -50,16 +50,16 @@ Các tham số mặc định và ngưỡng gợi ý nằm trong mục `restorati
 
 ## Mô hình phục chế huấn luyện sẵn (Microsoft)
 
-Chỉ tải 6 file trọng số cần cho suy luận từ file phát hành 2 GB (đọc từng phần của file zip, không tải cả file, không tải mã nguồn hay thành phần khác của hệ thống gốc), lưu float16 vào `weights/restoration/old_photo_model/` (~310 MB):
+Chỉ tải các file trọng số cần cho suy luận từ file phát hành 2 GB (đọc từng phần của file zip, không tải cả file, không tải mã nguồn hay thành phần khác của hệ thống gốc), lưu float16 vào `weights/restoration/old_photo_model/`:
 
 ```powershell
-python scripts/download_old_photo_model.py               # có phần vết xước (~830 MB tải về)
-python scripts/download_old_photo_model.py --no-scratch  # chỉ ảnh không xước (~140 MB tải về)
+python scripts/download_old_photo_model.py                 # mô hình vết xước, dashboard dùng (~690 MB tải về, ~220 MB lưu)
+python scripts/download_old_photo_model.py --with-quality  # thêm mô hình cho ảnh không xước (tùy chọn, ~140 MB)
 ```
 
 Kiến trúc mạng (chỉ phần suy luận) được chuyển vào `src/restoration/old_photo_model/networks.py`, kèm giấy phép MIT gốc. Thiếu trọng số thì bước sửa vết xước dùng bộ phát hiện cổ điển, các bước khác chạy bình thường.
 
-**Kết quả đo** (`scripts/evaluate_restoration.py`, ảnh hỏng có ảnh gốc sạch để so sánh: ảnh OpenPhoto chưa dùng khi huấn luyện và ảnh hỏng giả lập có vết xước, vết nứt gợn sóng, bụi, nhiễu, phai, ố vàng; "đã xoá" = phần sai lệch so với ảnh gốc trên vùng hỏng được xoá đi):
+**Kết quả đo** (bằng script đánh giá nay đã gỡ khỏi dự án, còn trong lịch sử Git; ảnh hỏng có ảnh gốc sạch để so sánh: ảnh OpenPhoto chưa dùng khi huấn luyện và ảnh hỏng giả lập có vết xước, vết nứt gợn sóng, bụi, nhiễu, phai, ố vàng; "đã xoá" = phần sai lệch so với ảnh gốc trên vùng hỏng được xoá đi):
 
 | Cách tìm + vá (12 ảnh) | Đã xoá | Thời gian/ảnh (CPU) |
 |---|---|---|
@@ -70,10 +70,6 @@ Kiến trúc mạng (chỉ phần suy luận) được chuyển vào `src/restor
 | U-Net Microsoft + mạng Microsoft (như mã gốc, 1024 px) | 56% | 63 s |
 
 Cả dashboard với các bước được gợi ý (20 ảnh): xoá 68% vết hỏng, SSIM so với ảnh gốc 0,774 → 0,842, khoảng 6 giây/ảnh. Hạn chế: chi tiết mảnh thật (cột buồm, dây, dây thừng) có thể bị coi là vết xước; vết hỏng lớn (mảng phai rộng) không vá được. Xem vùng đỏ trước khi phục chế và tắt bước sửa vết xước hoặc tăng ngưỡng khi cần.
-
-```powershell
-python scripts/evaluate_restoration.py --sets openphoto synthetic --count 10 --methods input classical dashboard
-```
 
 ## Triển khai lên Streamlit Community Cloud
 
@@ -86,7 +82,7 @@ python scripts/evaluate_restoration.py --sets openphoto synthetic --count 10 --m
 1. Sinh dữ liệu YOLOv8-seg từ ảnh sạch (tự bỏ ảnh trông đã cũ, chia train/valid/test theo người hoặc theo ảnh gốc, mỗi vết xước một polygon):
 
    ```powershell
-   python scripts/make_damage_dataset.py --source data/processed/vn_faces_roboflow --zip
+   python scripts/make_damage_dataset.py --source <thư mục ảnh sạch> --zip
    ```
 
 2. (Tùy chọn) Thêm cặp ảnh hỏng/ảnh gốc từ OpenPhoto Restore (Hugging Face, CC BY 4.0). Chỉ tải số cặp cần dùng qua API, mặt nạ hư hỏng được suy ra từ từng cặp; không commit hay phân phối lại các ảnh này:
@@ -102,17 +98,9 @@ python scripts/evaluate_restoration.py --sets openphoto synthetic --count 10 --m
        --data data/processed/damage_seg/data.yaml data/processed/openphoto_restore/data.yaml
    ```
 
-4. Chép `best.pt` về `weights/restoration/` (ví dụ `damage_seg_v3.pt`), so sánh với mô hình đang dùng trên ảnh thật chưa dùng khi huấn luyện:
+4. Chép `best.pt` về `weights/restoration/` (ví dụ `damage_seg_v3.pt`). So sánh chỉ số mask mAP50 cuối buổi huấn luyện với mô hình đang dùng.
 
-   ```powershell
-   python scripts/import_openphoto.py --offset 40 --count 40 --valid 0 --output data/processed/openphoto_test
-   python scripts/evaluate_damage_model.py --dataset data/processed/openphoto_test `
-       --weights weights/restoration/damage_seg_v2.pt weights/restoration/damage_seg_v3.pt
-   ```
-
-5. Ghi đường dẫn mô hình tốt nhất vào `restoration.damage_detector.weights` (dùng để đánh giá; dashboard hiện dùng mô hình Microsoft).
-
-`scripts/flag_old_photos.py` liệt kê ảnh đen trắng/ngả nâu trong một thư mục để rà soát (dùng làm ảnh cũ thật khi đánh giá).
+5. Nếu mô hình mới tốt hơn, sửa `restoration.damage_detector.weights` trong `configs/config.yaml`; bước sửa vết xước dùng nó cùng U-Net của Microsoft.
 
 ## Kiểm thử
 
@@ -139,4 +127,4 @@ weights/restoration/        Trọng số mô hình (không commit)
 
 ## Dữ liệu và quyền riêng tư
 
-Dataset `data/processed/vn_faces_roboflow/` (Vietnamese Face Dataset v2, Roboflow Universe, giấy phép CC BY 4.0 theo người đăng) chỉ dùng làm ảnh sạch để sinh dữ liệu giả lập; ảnh là người thật nên không dùng để nhận diện danh tính và không công bố rộng. Ảnh cá nhân tải lên dashboard được lưu cục bộ và xóa được trong tab Lịch sử.
+Dataset `data/processed/damage_seg/` được sinh từ Vietnamese Face Dataset v2 (Roboflow Universe, giấy phép CC BY 4.0 theo người đăng; bản gốc đã xóa khỏi máy, nguồn ghi trong `README_SOURCE.md` của dataset); ảnh là người thật nên không dùng để nhận diện danh tính và không công bố rộng. Ảnh cá nhân tải lên dashboard được lưu cục bộ và xóa được trong tab Lịch sử.

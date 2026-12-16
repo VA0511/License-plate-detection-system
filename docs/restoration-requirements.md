@@ -5,7 +5,7 @@
 **Giảng viên hướng dẫn:** ThS. Bùi Quốc Trung  
 **Phiên bản:** 0.1 – yêu cầu ban đầu
 
-> Tài liệu này thay thế hướng xử lý video của đề tài nhận diện biển số (xem `docs/requirements.md`) bằng hướng xử lý từng ảnh. Lý do đổi hướng: trên máy tham chiếu (Intel Core i5-8265U, không GPU) pipeline video chỉ đạt khoảng 0,5–1,5 FPS, không đủ để trình diễn trực tiếp; xử lý ảnh tĩnh cho phép mỗi ảnh mất vài giây mà vẫn dùng được. Các ngưỡng định lượng dưới đây là mục tiêu đề xuất, cần xác nhận lại sau khi có tập ảnh kiểm thử.
+> Tài liệu này thay thế hướng xử lý video của đề tài nhận diện biển số (đặc tả cũ còn trong lịch sử Git) bằng hướng xử lý từng ảnh. Lý do đổi hướng: trên máy tham chiếu (Intel Core i5-8265U, không GPU) pipeline video chỉ đạt khoảng 0,5–1,5 FPS, không đủ để trình diễn trực tiếp; xử lý ảnh tĩnh cho phép mỗi ảnh mất vài giây mà vẫn dùng được. Các ngưỡng định lượng dưới đây là mục tiêu đề xuất, cần xác nhận lại sau khi có tập ảnh kiểm thử.
 
 ## 1. Mục tiêu
 

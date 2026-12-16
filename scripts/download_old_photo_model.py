@@ -1,15 +1,17 @@
 """Fetch only the pretrained inference weights of Microsoft's "Bringing Old Photos Back to Life".
 
 The release file global_checkpoints.zip is 2 GB, mostly training state (optimizers,
-discriminators). This script reads the zip over HTTP range requests and extracts only the six
-files inference needs (~830 MB transferred), keeps just the network weights, stores them as
-float16 (~310 MB on disk) in weights/restoration/old_photo_model/ and writes a manifest.
+discriminators). This script reads the zip over HTTP range requests and extracts only the files
+inference needs, keeps just the network weights, stores them as float16 in
+weights/restoration/old_photo_model/ and writes a manifest. By default it fetches the scratch
+model the dashboard uses (detection + restoration: ~690 MB transferred, ~220 MB on disk); the
+model for photos without scratches is optional (--with-quality, ~140 MB more).
 Nothing else from the original repository is downloaded. Code and weights: MIT License,
 Copyright (c) Microsoft Corporation (src/restoration/old_photo_model/LICENSE).
 
 Examples:
-    python scripts/download_old_photo_model.py                 # quality + scratch models
-    python scripts/download_old_photo_model.py --no-scratch    # quality model only (~140 MB transferred)
+    python scripts/download_old_photo_model.py                 # scratch model (what the dashboard uses)
+    python scripts/download_old_photo_model.py --with-quality  # also the no-scratch model
     python scripts/download_old_photo_model.py --only detection   # one missing file (~410 MB transferred)
     python scripts/download_old_photo_model.py --from-dir <folder with checkpoints/...>   # convert only
 """
@@ -43,7 +45,8 @@ MEMBERS = {  # our key -> path inside the release zip
     "mapping_scratch": "checkpoints/restoration/mapping_Patch_Attention/latest_net_mapping_net.pth",
     "detection": "checkpoints/detection/FT_Epoch_latest.pt",
 }
-SCRATCH_KEYS = ("vae_b_scratch", "mapping_scratch", "detection")
+SCRATCH_KEYS = ("vae_a", "vae_b_scratch", "mapping_scratch", "detection")
+QUALITY_KEYS = ("vae_a", "vae_b_quality", "mapping_quality")
 USER_AGENT = "old-photo-restoration-downloader"
 CHUNK = 1 << 20          # bytes per range request: short requests, so a stalled one is retried quickly
 CHUNK_DEADLINE = 90      # s; a request slower than this is abandoned and retried
@@ -160,13 +163,14 @@ def convert(source_dir: Path, keys, output_dir: Path) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, default=ROOT_DIR / "weights" / "restoration" / "old_photo_model")
-    parser.add_argument("--no-scratch", action="store_true", help="Only the model for photos without scratches")
+    parser.add_argument("--with-quality", action="store_true",
+                        help="Also the optional model for photos without scratches")
     parser.add_argument("--from-dir", type=Path, help="Convert files already extracted here (no download)")
     parser.add_argument("--only", nargs="+", choices=list(MEMBERS),
                         help="Fetch only these files, e.g. --only detection (others are kept as they are)")
     args = parser.parse_args()
 
-    keys = args.only or [k for k in MEMBERS if not (args.no_scratch and k in SCRATCH_KEYS)]
+    keys = args.only or [k for k in MEMBERS if k in SCRATCH_KEYS or (args.with_quality and k in QUALITY_KEYS)]
     if args.from_dir:
         entries = convert(args.from_dir, keys, args.output)
     else:
