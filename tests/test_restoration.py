@@ -123,10 +123,17 @@ class AnalysisTest(unittest.TestCase):
                                                jpeg_quality=100, seed=2)).image
         analysis = analyze_image(damaged)
         self.assertTrue({"denoise", "contrast", "white_balance"} <= analysis.suggested_steps, analysis)
-        self.assertNotIn("repair", analysis.suggested_steps)  # never auto-suggested by the classical detector
+        self.assertNotIn("repair", analysis.suggested_steps)  # never suggested from the classical detector
         self.assertGreater(analysis.scratch_ratio, 0)  # but still measured and shown
         self.assertTrue(all(s.reason for s in analysis.suggestions))
         self.assertEqual(analysis.to_dict()["width"], damaged.shape[1])
+
+    def test_repair_suggested_from_trained_detectors(self):
+        image = photo(side=600)
+        self.assertIn("repair", analyze_image(image, damage_ratio=0.035).suggested_steps)
+        quiet = analyze_image(image, damage_ratio=0.011)
+        self.assertNotIn("repair", quiet.suggested_steps)
+        self.assertEqual(quiet.scratch_ratio, 0.011)
 
     def test_small_grayscale_photo(self):
         gray = cv2.cvtColor(cv2.cvtColor(photo(side=500), cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
@@ -135,6 +142,55 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(analysis.color_cast, 0.0)
         self.assertIn("upscale", analysis.suggested_steps)
         self.assertNotIn("white_balance", analysis.suggested_steps)
+
+    def test_sepia_photo_keeps_its_tone(self):
+        # Toned monochrome: white balance would turn it gray, so it is not suggested, with a note.
+        lab = cv2.cvtColor(photo(side=800), cv2.COLOR_BGR2LAB)
+        lab[..., 1], lab[..., 2] = 128 + 2, 128 + 14  # one brownish tint everywhere, like the user's sepia photo
+        sepia = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+        analysis = analyze_image(sepia)
+        self.assertFalse(analysis.grayscale)
+        self.assertTrue(analysis.toned, analysis)
+        self.assertNotIn("white_balance", analysis.suggested_steps)
+        self.assertTrue(any("sepia" in note for note in analysis.notes))
+        self.assertIn("notes", analysis.to_dict())
+
+    def test_color_photo_with_cast_is_not_toned(self):
+        tinted = np.clip(photo(side=800).astype(np.float32) * (0.75, 0.95, 1.1), 0, 255).astype(np.uint8)
+        analysis = analyze_image(tinted)
+        self.assertFalse(analysis.toned, analysis)
+        self.assertIn("white_balance", analysis.suggested_steps)
+
+    def test_denoise_strength_follows_noise(self):
+        from src.restoration.analysis import recommended_denoise_strength
+
+        self.assertEqual(recommended_denoise_strength(6.47), 10.5)  # the strength that removed grain best
+        self.assertEqual(recommended_denoise_strength(0.5), 3.0)
+        self.assertEqual(recommended_denoise_strength(30), 20.0)
+        clean = photo(side=800)
+        noisy = degrade(clean, DegradeParams(scratches=0, noise_sigma=8, blur_sigma=0, fade=0, yellow_cast=0,
+                                             jpeg_quality=95, seed=4)).image
+        analysis = analyze_image(noisy)
+        self.assertGreater(analysis.denoise_strength, 5.0)
+        self.assertIn(f"{analysis.denoise_strength:g}", next(s.reason for s in analysis.suggestions
+                                                            if s.step == "denoise"))
+        weak, recommended = ops.denoise(noisy, 5.0), ops.denoise(noisy, analysis.denoise_strength)
+        self.assertGreater(ssim(recommended, clean), ssim(weak, clean))
+
+
+class DegradeTest(unittest.TestCase):
+    def test_cracks_and_dust_are_masked_and_off_by_default(self):
+        clean = photo(side=640)
+        plain = degrade(clean, DegradeParams(scratches=0, noise_sigma=0, jpeg_quality=100, seed=5))
+        self.assertEqual(int(np.count_nonzero(plain.scratch_mask)), 0)  # defaults add no cracks or dust
+        damaged = degrade(clean, DegradeParams(scratches=0, cracks=3, dust=80, noise_sigma=0, blur_sigma=0, fade=0,
+                                               yellow_cast=0, jpeg_quality=100, seed=5))
+        mask = damaged.scratch_mask > 0
+        self.assertGreater(mask.mean(), 0.003)
+        changed = np.abs(damaged.image.astype(int) - clean.astype(int)).max(axis=2) > 30
+        self.assertGreater((changed & mask).sum() / max(1, changed.sum()), 0.9)  # damage lies inside the mask
+        again = degrade(clean, damaged.params)
+        self.assertTrue((again.image == damaged.image).all())  # reproducible
 
 
 class PipelineAndMetricsTest(unittest.TestCase):

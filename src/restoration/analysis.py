@@ -24,13 +24,28 @@ DEFAULT_THRESHOLDS = {
     "faded_range": 190.0,        # lightness range (p1..p99) below this -> faded -> contrast
     "low_contrast_std": 45.0,    # lightness std below this -> low contrast -> contrast
     "color_cast": 7.0,           # mean a*/b* offset above this -> color cast -> white balance
-    # The classical scratch detector also marks thin real details (poles, wires, edges): on
-    # clean photos it still flags ~1.8% of pixels, about as much as real scratches cover.
-    # Its ratio cannot tell damaged from clean photos, so repair is not suggested
-    # automatically (None). Set a value once a trained damage model (phase 2) is reliable.
-    "scratch_ratio": None,
+    # Share of the photo the trained detectors (Microsoft scratch U-Net + damage_seg_v2) mark as
+    # damage; above this -> repair. On 40 OpenPhoto test pairs: damaged photos median 3.8%,
+    # their clean originals median 1.1%; at 2% repair is suggested for 92% of the damaged and
+    # 28% of the clean ones. Only the trained detectors' ratio is used: the classical detector
+    # flags ~1.8% of clean photos, about as much as real scratches cover.
+    "scratch_ratio": 0.02,
     "low_resolution_side": 900,  # long side below this -> upscale
 }
+
+# A toned monochrome print (sepia, selenium...) has one tint everywhere: its color varies little
+# compared with the tint itself. Gray-world white balance would turn it into a gray photo, so
+# white balance is not suggested for it. Measured: a sepia photo 5.1 spread vs 13.5 tint (0.38);
+# muted real color photos 5.4-5.9 vs 8-10 (>= 0.6); ordinary color photos 12-28 spread.
+TONED_SPREAD_RATIO = 0.5
+
+# NL-means strength that gave the best SSIM for a measured noise level (synthetic grain on 4
+# photos: estimate 3.4 -> best 5, 6.1 -> 10, 8.5 -> 12.5, 10.8 -> 15-20); too weak leaves most grain.
+DENOISE_PER_NOISE = 1.6
+
+
+def recommended_denoise_strength(noise_sigma: float) -> float:
+    return float(np.clip(round(DENOISE_PER_NOISE * noise_sigma * 2) / 2, 3.0, 20.0))
 
 
 @dataclass
@@ -50,7 +65,10 @@ class ImageAnalysis:
     lightness_range: float
     color_cast: float
     scratch_ratio: float
+    toned: bool = False  # toned monochrome (e.g. sepia): white balance would make it gray
+    denoise_strength: float = 5.0  # recommended strength for the measured noise
     suggestions: list[Suggestion] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def suggested_steps(self) -> set[str]:
@@ -89,8 +107,14 @@ def estimate_noise(gray: np.ndarray, block: int = 8, percentile: float = 10.0) -
     return float(np.percentile(blocks, percentile))
 
 
-def analyze_image(image: np.ndarray, thresholds: dict | None = None, scratch_sensitivity: float = 0.5
-                  ) -> ImageAnalysis:
+def analyze_image(image: np.ndarray, thresholds: dict | None = None, scratch_sensitivity: float = 0.5,
+                  damage_ratio: float | None = None) -> ImageAnalysis:
+    """Measurements and suggested steps.
+
+    damage_ratio: share of the photo the trained damage detectors mark (see pipeline.detect_damage);
+    shown as the scratch ratio and used to suggest repair. Without it the classical detector's
+    ratio is shown, and repair is not suggested.
+    """
     limits = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     height, width = image.shape[:2]
     scale = min(1.0, ANALYSIS_SIDE / max(height, width))
@@ -101,22 +125,32 @@ def analyze_image(image: np.ndarray, thresholds: dict | None = None, scratch_sen
     low, high = np.percentile(lightness, (1, 99))
     grayscale = is_grayscale(small)
     cast = 0.0 if grayscale else float(np.hypot(lab[..., 1].mean() - 128, lab[..., 2].mean() - 128))
-    scratch_ratio = float(np.count_nonzero(detect_scratches(small, scratch_sensitivity)) / gray.size)
+    spread = float(np.hypot(lab[..., 1].std(), lab[..., 2].std()))
+    toned = not grayscale and cast > limits["color_cast"] and spread < TONED_SPREAD_RATIO * cast
+    if damage_ratio is None:
+        scratch_ratio = float(np.count_nonzero(detect_scratches(small, scratch_sensitivity)) / gray.size)
+    else:
+        scratch_ratio = float(damage_ratio)
 
     full_gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)  # noise is measured at full resolution
     result = ImageAnalysis(
         width=int(width), height=int(height), grayscale=grayscale,
         sharpness=round(laplacian_sharpness(gray), 1), noise_sigma=round(estimate_noise(full_gray), 2),
         lightness_std=round(float(lightness.std()), 1), lightness_range=round(float(high - low), 1),
-        color_cast=round(cast, 1), scratch_ratio=round(scratch_ratio, 5),
+        color_cast=round(cast, 1), scratch_ratio=round(scratch_ratio, 5), toned=toned,
     )
-    if limits["scratch_ratio"] is not None and result.scratch_ratio > limits["scratch_ratio"]:
-        result.suggestions.append(Suggestion("repair", f"Phát hiện vết xước/đường nứt chiếm "
+    result.denoise_strength = recommended_denoise_strength(result.noise_sigma)
+    if damage_ratio is not None and limits["scratch_ratio"] is not None and scratch_ratio > limits["scratch_ratio"]:
+        result.suggestions.append(Suggestion("repair", f"Phát hiện vết xước/đường nứt/bụi chiếm "
                                                        f"{result.scratch_ratio * 100:.2f}% ảnh"))
     if result.noise_sigma > limits["noise_sigma"]:
         result.suggestions.append(Suggestion("denoise", f"Mức nhiễu ước lượng {result.noise_sigma:.1f} "
-                                                        f"(> {limits['noise_sigma']})"))
-    if result.color_cast > limits["color_cast"]:
+                                                        f"(> {limits['noise_sigma']}), nên khử ở mức "
+                                                        f"{result.denoise_strength:g}"))
+    if toned:
+        result.notes.append("Ảnh đơn sắc có tông màu (sepia/ngả nâu): không tự bật cân bằng trắng vì bước này "
+                            "sẽ biến ảnh thành đen trắng. Chỉ bật nếu màu vàng là do ảnh bị ố và bạn muốn ảnh xám.")
+    elif result.color_cast > limits["color_cast"]:
         result.suggestions.append(Suggestion("white_balance", f"Ảnh bị lệch màu {result.color_cast:.1f} "
                                                               f"(> {limits['color_cast']})"))
     if result.lightness_range < limits["faded_range"] or result.lightness_std < limits["low_contrast_std"]:

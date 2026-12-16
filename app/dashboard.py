@@ -35,7 +35,8 @@ from src.restoration.analysis import analyze_image  # noqa: E402
 from src.restoration.damage_model import DamageModel, DetectorSettings  # noqa: E402
 from src.restoration.degrade import DegradeParams, degrade  # noqa: E402
 from src.restoration.metrics import compare, mask_iou  # noqa: E402
-from src.restoration.pipeline import STEPS, detect_damage, merged_params, restore  # noqa: E402
+from src.restoration.old_photo_model import OldPhotoRestorer, OldPhotoSettings  # noqa: E402
+from src.restoration.pipeline import MODEL_NAME, STEPS, detect_damage, merged_params, model_ready, restore  # noqa: E402,E501
 
 CONFIG_PATH = Path(os.environ.get("ALPR_CONFIG") or ROOT_DIR / "configs" / "config.yaml")
 SAMPLE_DIRS = [ROOT_DIR / "data" / "samples"]
@@ -54,25 +55,58 @@ def restoration_config(config: dict) -> dict:
         "models_dir": models_dir if models_dir.is_absolute() else ROOT_DIR / models_dir,
         "thresholds": settings.get("suggestion_thresholds", {}),
         "defaults": settings.get("defaults", {}),
+        "old_photo": OldPhotoSettings.from_config(settings.get("old_photo_model"), ROOT_DIR),
         "detector": DetectorSettings.from_config(settings.get("damage_detector"), ROOT_DIR),
     }
 
 
+@st.cache_resource(show_spinner="Đang tải mô hình phục chế...")
+def load_old_photo_model(old_photo: OldPhotoSettings, files: tuple) -> OldPhotoRestorer:
+    """One restorer per settings and set of weight files (files: names + mtimes, so new files reload it)."""
+    return OldPhotoRestorer(old_photo)
+
+
+def old_photo_model(settings: dict) -> OldPhotoRestorer | None:
+    old_photo = settings["old_photo"]
+    if old_photo is None or not old_photo.available:
+        return None
+    files = tuple(sorted((p.name, p.stat().st_mtime) for p in old_photo.weights_dir.glob("*.pth")))
+    try:
+        return load_old_photo_model(old_photo, files)
+    except Exception as error:
+        st.warning(f"Không tải được mô hình phục chế: {error}. Dùng bộ phát hiện cổ điển.")
+        return None
+
+
 @st.cache_resource(show_spinner="Đang tải mô hình phát hiện vết hỏng...")
 def load_damage_model(detector: DetectorSettings, modified: float) -> DamageModel:
-    """Loaded once per weights file (modified: mtime, so replacing the file reloads it)."""
     return DamageModel(detector)
 
 
 def damage_model(settings: dict) -> DamageModel | None:
+    """Our own trained detector (damage_seg_v2), used together with the Microsoft scratch U-Net."""
     detector = settings["detector"]
     if detector is None or not detector.available:
         return None
     try:
         return load_damage_model(detector, detector.weights.stat().st_mtime)
-    except Exception as error:  # broken/incompatible weights: keep the dashboard usable
-        st.warning(f"Không tải được mô hình {detector.weights.name}: {error}. Dùng bộ phát hiện cổ điển.")
+    except Exception as error:
+        st.warning(f"Không tải được mô hình {detector.weights.name}: {error}")
         return None
+
+
+@st.cache_data(max_entries=16, show_spinner="Đang tìm vết hỏng...")
+def damage_mask(image: np.ndarray, detection: tuple, _old_model, _yolo, models_key: tuple):
+    """Damage mask + detector name, cached per photo and detection settings (reruns stay fast)."""
+    return detect_damage(image, dict(detection), _old_model, _yolo)
+
+
+def detection_key(params: dict) -> tuple:
+    return tuple((k, params.get(k)) for k in ("detector", "conf", "sensitivity"))
+
+
+def models_key(model, yolo) -> tuple:
+    return (model.settings if model else None, yolo.settings if yolo else None)
 
 
 def bgr_to_rgb(image: np.ndarray) -> np.ndarray:
@@ -146,8 +180,11 @@ def choose_input(config: dict, settings: dict):
 # ---------------------------------------------------------------------- restoration tab
 
 
-def step_controls(analysis, settings: dict, model: DamageModel | None) -> dict:
-    """Checkbox + parameters for every step; suggested steps start enabled."""
+def step_controls(analysis, settings: dict, model: OldPhotoRestorer | None, yolo: DamageModel | None) -> dict:
+    """Checkbox + parameters for every step; suggested steps start enabled.
+
+    model: the pretrained old-photo model behind the repair step's "model" option (None: classical only).
+    """
     chosen = {}
     for spec in STEPS:
         params = merged_params(spec.key, None, settings["defaults"])
@@ -157,31 +194,45 @@ def step_controls(analysis, settings: dict, model: DamageModel | None) -> dict:
             continue
         with st.expander(f"Tham số: {spec.title}"):
             if spec.key == "repair":
-                options = ["model", "classical"] if model is not None else ["classical"]
-                labels = {"model": f"Mô hình đã huấn luyện ({model.name})" if model else "",
-                          "classical": "Cổ điển (lọc trung vị)"}
+                trained = model_ready(model) or yolo is not None
+                options = ["model", "classical"] if trained else ["classical"]
+                names = (["Microsoft"] if model_ready(model) else []) + ([yolo.name] if yolo else [])
+                labels = {"model": f"Mô hình đã huấn luyện ({' + '.join(names)})", "classical": "Cổ điển (lọc trung vị)"}
                 current = params.get("detector", "model")
                 params["detector"] = st.radio("Cách tìm vết hỏng", options, horizontal=True, key="p_detector",
                                               index=options.index(current) if current in options else 0,
                                               format_func=labels.get)
-                if model is None:
-                    detector = settings["detector"]
-                    missing = detector.weights.name if detector else "restoration.damage_detector"
-                    st.caption(f"Chưa có mô hình ({missing}) nên dùng bộ phát hiện cổ điển.")
+                if not model_ready(model):
+                    old_photo = settings["old_photo"]
+                    missing = ", ".join(old_photo.missing_files(True)) if old_photo else "restoration.old_photo_model"
+                    st.caption(f"Chưa có mô hình ({missing})"
+                               + (f" nên chỉ dùng {yolo.name}." if yolo else " nên dùng bộ phát hiện cổ điển."))
                 if params["detector"] == "model":
-                    params["conf"] = st.slider("Ngưỡng tin cậy", 0.05, 0.9, float(params.get("conf", 0.25)), 0.05,
+                    params["conf"] = st.slider("Ngưỡng tin cậy", 0.05, 0.9, float(params.get("conf", 0.3)), 0.05,
                                                key="p_conf", help="Thấp hơn: bắt thêm vết mờ/bụi nhỏ nhưng dễ vá nhầm.")
                 else:
                     params["sensitivity"] = st.slider("Độ nhạy phát hiện", 0.0, 1.0, float(params["sensitivity"]),
                                                       0.05, key="p_sens",
                                                       help="Cao hơn: bắt được vết mờ hơn nhưng dễ nhầm chi tiết ảnh.")
-                params["method"] = st.radio("Phương pháp vá", ["telea", "ns"], horizontal=True, key="p_method",
-                                            index=0 if params["method"] == "telea" else 1,
-                                            format_func=lambda m: {"telea": "Telea", "ns": "Navier-Stokes"}[m])
-                params["radius"] = st.slider("Bán kính vá (px)", 1, 10, int(params["radius"]), key="p_radius")
+                methods = ["telea", "ns"] + (["model"] if model_ready(model) else [])
+                params["method"] = st.radio(
+                    "Phương pháp vá", methods, horizontal=True, key="p_method",
+                    index=methods.index(params["method"]) if params["method"] in methods else 0,
+                    format_func=lambda m: {"telea": "Telea", "ns": "Navier-Stokes",
+                                           "model": "Mạng Microsoft (chậm)"}[m],
+                    help="Telea/Navier-Stokes: vá từ vùng xung quanh, vài giây. Mạng Microsoft: dựng lại cả ảnh "
+                         "(lấp vết hỏng, giảm nhiễu), khoảng 1-2 phút trên CPU.")
+                params["radius"] = st.slider("Bán kính vá (px)", 1, 10, int(params["radius"]), key="p_radius",
+                                             disabled=params["method"] == "model")
             elif spec.key == "denoise":
-                params["strength"] = st.slider("Mức khử nhiễu", 1.0, 20.0, float(params["strength"]), 0.5, key="p_dn")
+                if spec.key in analysis.suggested_steps:  # start from the strength that fits the measured noise
+                    params["strength"] = analysis.denoise_strength
+                params["strength"] = st.slider("Mức khử nhiễu", 1.0, 20.0, float(params["strength"]), 0.5,
+                                               key=f"p_dn_{params['strength']}",
+                                               help="Nên khoảng 1,6 x mức nhiễu đo được; thấp quá thì còn hạt.")
             elif spec.key == "white_balance":
+                if analysis.toned:
+                    st.caption("Ảnh có tông sepia: cân bằng trắng sẽ làm ảnh thành đen trắng.")
                 params["strength"] = st.slider("Mức cân bằng", 0.0, 1.0, float(params["strength"]), 0.05, key="p_wb")
             elif spec.key == "contrast":
                 params["stretch"] = st.checkbox("Kéo giãn dải sáng", value=bool(params["stretch"]), key="p_stretch")
@@ -217,7 +268,14 @@ def restoration_tab(config: dict, settings: dict) -> None:
         st.info("Tải một ảnh lên hoặc chọn ảnh mẫu ở thanh bên trái.")
         return
 
-    analysis = analyze_image(image, settings["thresholds"])
+    model, yolo = old_photo_model(settings), damage_model(settings)
+    default_repair = merged_params("repair", None, settings["defaults"])
+    damage_ratio = None
+    if model_ready(model) or yolo is not None:  # the trained detectors decide whether to suggest repair
+        default_mask, _ = damage_mask(image, detection_key({**default_repair, "detector": "model"}), model, yolo,
+                                      models_key(model, yolo))
+        damage_ratio = float(np.count_nonzero(default_mask)) / default_mask.size
+    analysis = analyze_image(image, settings["thresholds"], damage_ratio=damage_ratio)
     left, right = st.columns([3, 2])
     left.image(bgr_to_rgb(image), caption=f"{name} - {image.shape[1]}x{image.shape[0]}", width="stretch")
     with right:
@@ -234,15 +292,16 @@ def restoration_tab(config: dict, settings: dict) -> None:
             st.markdown("**Gợi ý:**\n" + "\n".join(f"- {s.reason}" for s in analysis.suggestions))
         else:
             st.markdown("**Không phát hiện vấn đề rõ rệt.** Bạn vẫn có thể bật các bước bên dưới.")
+        for note in analysis.notes:
+            st.caption(note)
 
     st.subheader("Các bước phục chế")
-    model = damage_model(settings)
-    chosen = step_controls(analysis, settings, model)
+    chosen = step_controls(analysis, settings, model, yolo)
     mask, mask_source = None, "given"
     if "repair" in chosen:
-        mask, mask_source = detect_damage(image, chosen["repair"], model)
-        caption = (f"Vùng sẽ được vá (đỏ, {'mô hình ' + mask_source if mask_source != 'classical' else 'cổ điển'}): "
-                   f"{np.count_nonzero(mask) / mask.size * 100:.2f}% ảnh")
+        mask, mask_source = damage_mask(image, detection_key(chosen["repair"]), model, yolo, models_key(model, yolo))
+        source = "cổ điển" if mask_source == "classical" else "mô hình " + mask_source.replace(MODEL_NAME, "Microsoft")
+        caption = f"Vùng sẽ được vá (đỏ, {source}): {np.count_nonzero(mask) / mask.size * 100:.2f}% ảnh"
         if clean is not None:
             caption += f" - IoU với vết xước thật: {mask_iou(mask, st.session_state['synthetic_mask']):.2f}"
         st.image(bgr_to_rgb(mask_overlay(image, mask)), caption=caption, width="stretch")
@@ -254,6 +313,7 @@ def restoration_tab(config: dict, settings: dict) -> None:
         progress = st.progress(0.0, text="Đang phục chế...")
         keys = list(chosen)
         result = restore(image, chosen, mask=mask, mask_source=mask_source, models_dir=settings["models_dir"],
+                         old_photo_model=model, damage_model=yolo,
                          progress=lambda key: progress.progress(keys.index(key) / len(keys),
                                                                 text=f"Đang chạy: {key}"))
         progress.empty()

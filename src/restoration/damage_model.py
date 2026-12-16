@@ -19,7 +19,7 @@ import numpy as np
 @dataclass(frozen=True)
 class DetectorSettings:
     weights: Path
-    conf: float = 0.25
+    conf: float = 0.1  # held-out real photos: IoU 0.326 at 0.1 vs 0.153 at 0.25; clean photos flagged 0.19% vs 0.05%
     imgsz: int = 640
     # Old photos can hold hundreds of dust specks/crack pieces; Ultralytics' default of 300 would drop some.
     max_det: int = 1000

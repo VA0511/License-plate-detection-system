@@ -28,7 +28,9 @@ def image_captions(at):
     return [img.caption for element in at.get("image") for img in element.proto.imgs]
 
 
-DETECTOR_WEIGHTS = ROOT_DIR / CONFIG["restoration"]["damage_detector"]["weights"]
+OLD_PHOTO_DIR = ROOT_DIR / CONFIG["restoration"]["old_photo_model"]["weights_dir"]
+MODEL_READY = all((OLD_PHOTO_DIR / name).is_file() for name in
+                  ("VAE_A_quality.pth", "VAE_B_scratch.pth", "mapping_Patch_Attention.pth", "scratch_detection.pth"))
 
 
 class RestorationDashboardTest(unittest.TestCase):
@@ -37,11 +39,13 @@ class RestorationDashboardTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.write_config()
 
-    def write_config(self, detector_weights=None):
+    def write_config(self, old_photo_dir=None, detector_weights=None):
         config = yaml.safe_load(yaml.safe_dump(CONFIG))
         config["database"]["url_env"] = "ALPR_DASHBOARD_NO_DB"  # not set: no history in these tests
         if detector_weights is not None:
             config["restoration"]["damage_detector"]["weights"] = str(detector_weights)
+        if old_photo_dir is not None:
+            config["restoration"]["old_photo_model"]["weights_dir"] = str(old_photo_dir)
         path = Path(self.tmp.name) / "config.yaml"
         path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
         os.environ["ALPR_CONFIG"] = str(path)
@@ -84,20 +88,29 @@ class RestorationDashboardTest(unittest.TestCase):
         self.assertTrue(float(metrics["SSIM"].delta) > 0)  # restoration improved structure
         self.assertEqual([b.label for b in at.get("download_button")][:1], ["Tải ảnh đã phục chế (PNG)"])
 
-    @unittest.skipUnless(DETECTOR_WEIGHTS.is_file(), "trained damage model not present")
-    def test_repair_uses_trained_model_by_default(self):
+    def test_same_steps_as_before(self):
+        at = self.start()
+        steps = [c.label for c in at.checkbox if c.key and c.key.startswith("use_")]
+        self.assertEqual(steps, ["Sửa vết xước", "Khử nhiễu", "Cân bằng trắng", "Khôi phục tương phản", "Làm nét",
+                                 "Tăng độ phân giải"])
+
+    @unittest.skipUnless(MODEL_READY, "pretrained old-photo model not downloaded")
+    def test_repair_uses_pretrained_model_by_default(self):
         at = self.start()
         next(t for t in at.sidebar.toggle if t.label == "Tạo hư hỏng giả lập").set_value(True).run()
         next(c for c in at.checkbox if c.label == "Sửa vết xước").check()
         at.run()
         self.assertEqual(at.exception, [])
         detector = next(r for r in at.radio if r.label == "Cách tìm vết hỏng")
-        self.assertEqual((detector.options, detector.value), (["Mô hình đã huấn luyện (damage_seg_v2)",
-                                                               "Cổ điển (lọc trung vị)"], "model"))
-        self.assertTrue(any("mô hình damage_seg_v2" in c and "IoU" in c for c in image_captions(at)))
+        self.assertEqual(detector.value, "model")
+        self.assertTrue(detector.options[0].startswith("Mô hình đã huấn luyện (Microsoft"))
+        fill = next(r for r in at.radio if r.label == "Phương pháp vá")
+        self.assertEqual((fill.value, fill.options[-1]), ("telea", "Mạng Microsoft (chậm)"))
+        self.assertTrue(any("mô hình Microsoft" in c and "IoU" in c for c in image_captions(at)))
         button(at, "Phục chế").click().run()
         self.assertEqual(at.exception, [])
-        self.assertTrue(any("detector=damage_seg_v2" in c.value for c in at.caption))
+        self.assertTrue(any("detector=bringing_old_photos_v1" in c.value and "fill=telea" in c.value
+                            for c in at.caption))
         self.assertIn("IoU vết xước", {m.label for m in at.metric})
 
         detector.set_value("classical").run()
@@ -106,14 +119,14 @@ class RestorationDashboardTest(unittest.TestCase):
         self.assertIn("Độ nhạy phát hiện", {s.label for s in at.slider})
 
     def test_missing_model_falls_back_to_classical(self):
-        self.write_config(detector_weights=Path(self.tmp.name) / "missing.pt")
+        self.write_config(old_photo_dir=Path(self.tmp.name) / "no_weights", detector_weights=Path(self.tmp.name) / "x.pt")
         at = self.start()
         next(c for c in at.checkbox if c.label == "Sửa vết xước").check()
         at.run()
         self.assertEqual(at.exception, [])
         detector = next(r for r in at.radio if r.label == "Cách tìm vết hỏng")
         self.assertEqual(detector.value, "classical")
-        self.assertTrue(any("missing.pt" in c.value for c in at.caption))
+        self.assertTrue(any("scratch_detection.pth" in c.value for c in at.caption))
         self.assertTrue(any("cổ điển" in c for c in image_captions(at)))
 
     def test_no_step_selected_warns(self):
