@@ -1,4 +1,4 @@
-"""Pretrained old-photo restoration of Microsoft's "Bringing Old Photos Back to Life" (stage 1 + 2).
+"""Pretrained old-photo restoration models: scratch detection + global restoration (stage 1 + 2).
 
 Only the learned models are used (MIT License, see LICENSE in this folder):
   - scratch detection: U-Net that marks scratches/cracks (stage 1 of the original pipeline);
@@ -11,8 +11,7 @@ Weights come from scripts/download_old_photo_model.py (only the inference files 
 from the 2 GB release, stored as float16). Torch is imported lazily: without the weights the rest
 of the restoration package works as before.
 
-Processing follows Global/detection.py and Global/test.py of the original repository; two changes
-for CPU use: the photo is padded instead of resized to the network's size multiple, and photos
+Two changes for CPU use: the photo is padded instead of resized to the network's size multiple, and photos
 larger than ``max_side`` are processed at that size, then scaled back.
 """
 

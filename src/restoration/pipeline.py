@@ -5,11 +5,11 @@ Repairing first keeps the denoiser from smearing scratches into the photo; upsca
 last avoids enlarging noise. Each step returns a new image, kept for display and
 evaluation, with its run time.
 
-The repair step's "model" detector combines two trained models: the scratch U-Net of the
-pretrained "Bringing Old Photos Back to Life" model (Microsoft; finds cracks, wavy "ripple"
-lines, blotches) and our own YOLOv8-seg damage_seg_v2 (finds thin straight scratches and dust
-the U-Net misses). The marked pixels are filled by inpainting (Telea / Navier-Stokes) or by the
-Microsoft restoration network ("model", which re-renders the whole photo and is ~20x slower).
+The repair step's "model" detector combines two trained models: the scratch U-Net
+(src/restoration/old_photo_model; finds cracks, wavy "ripple" lines, blotches) and the
+YOLOv8-seg damage_seg_v2 (finds thin straight scratches and dust the U-Net misses). The marked
+pixels are filled by inpainting (Telea / Navier-Stokes) or by the restoration network ("model",
+which re-renders the whole photo and is ~20x slower).
 The "classical" detector finds scratches with a median filter.
 
 Measured (evaluation script in the Git history) on 12 damaged photos with their clean originals
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 DETECTORS = ("model", "classical")
 FILL_METHODS = ("telea", "ns", "model")
-MODEL_NAME = "bringing_old_photos_v1"
+MODEL_NAME = "scratch_unet_v1"
 UNET_GROW = 3    # px added around the U-Net mask (its mask hugs the scratch core)
 YOLO_GROW = 2    # px added around the damage_seg_v2 mask
 
@@ -110,8 +110,8 @@ def detect_damage(image: np.ndarray, params: dict, old_photo_model: "OldPhotoRes
                   damage_model: "DamageModel | None" = None) -> tuple[np.ndarray, str]:
     """Mask of the damage the repair step will fix, and the name of the detector(s) that made it.
 
-    params["detector"]: "model" = Microsoft's scratch U-Net (threshold params["conf"]) united with
-    our damage_seg_v2 (its own threshold) when each is available; "classical" = median-filter
+    params["detector"]: "model" = the scratch U-Net (threshold params["conf"]) united with
+    damage_seg_v2 (its own threshold) when each is available; "classical" = median-filter
     detector (params["sensitivity"]), also used when neither model is available.
     """
     detector = params.get("detector", "model")

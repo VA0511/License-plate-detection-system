@@ -84,7 +84,7 @@ def load_damage_model(detector: DetectorSettings, modified: float) -> DamageMode
 
 
 def damage_model(settings: dict) -> DamageModel | None:
-    """Our own trained detector (damage_seg_v2), used together with the Microsoft scratch U-Net."""
+    """Trained damage detector (damage_seg_v2), used together with the scratch U-Net."""
     detector = settings["detector"]
     if detector is None or not detector.available:
         return None
@@ -196,7 +196,7 @@ def step_controls(analysis, settings: dict, model: OldPhotoRestorer | None, yolo
             if spec.key == "repair":
                 trained = model_ready(model) or yolo is not None
                 options = ["model", "classical"] if trained else ["classical"]
-                names = (["Microsoft"] if model_ready(model) else []) + ([yolo.name] if yolo else [])
+                names = (["U-Net"] if model_ready(model) else []) + ([yolo.name] if yolo else [])
                 labels = {"model": f"Mô hình đã huấn luyện ({' + '.join(names)})", "classical": "Cổ điển (lọc trung vị)"}
                 current = params.get("detector", "model")
                 params["detector"] = st.radio("Cách tìm vết hỏng", options, horizontal=True, key="p_detector",
@@ -219,8 +219,8 @@ def step_controls(analysis, settings: dict, model: OldPhotoRestorer | None, yolo
                     "Phương pháp vá", methods, horizontal=True, key="p_method",
                     index=methods.index(params["method"]) if params["method"] in methods else 0,
                     format_func=lambda m: {"telea": "Telea", "ns": "Navier-Stokes",
-                                           "model": "Mạng Microsoft (chậm)"}[m],
-                    help="Telea/Navier-Stokes: vá từ vùng xung quanh, vài giây. Mạng Microsoft: dựng lại cả ảnh "
+                                           "model": "Mạng phục chế (chậm)"}[m],
+                    help="Telea/Navier-Stokes: vá từ vùng xung quanh, vài giây. Mạng phục chế: dựng lại cả ảnh "
                          "(lấp vết hỏng, giảm nhiễu), khoảng 1-2 phút trên CPU.")
                 params["radius"] = st.slider("Bán kính vá (px)", 1, 10, int(params["radius"]), key="p_radius",
                                              disabled=params["method"] == "model")
@@ -300,7 +300,7 @@ def restoration_tab(config: dict, settings: dict) -> None:
     mask, mask_source = None, "given"
     if "repair" in chosen:
         mask, mask_source = damage_mask(image, detection_key(chosen["repair"]), model, yolo, models_key(model, yolo))
-        source = "cổ điển" if mask_source == "classical" else "mô hình " + mask_source.replace(MODEL_NAME, "Microsoft")
+        source = "cổ điển" if mask_source == "classical" else "mô hình " + mask_source.replace(MODEL_NAME, "U-Net")
         caption = f"Vùng sẽ được vá (đỏ, {source}): {np.count_nonzero(mask) / mask.size * 100:.2f}% ảnh"
         if clean is not None:
             caption += f" - IoU với vết xước thật: {mask_iou(mask, st.session_state['synthetic_mask']):.2f}"

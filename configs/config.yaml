@@ -26,8 +26,8 @@ restoration:
     batch: 16
     run_name: damage_seg
     weights: weights/restoration/damage_seg.pt
-  # Our own trained damage detector (src/restoration/damage_model.py). Used by the repair step
-  # together with the Microsoft scratch U-Net (it finds thin straight scratches and dust the U-Net misses).
+  # Trained damage detector (src/restoration/damage_model.py). Used by the repair step
+  # together with the scratch U-Net (it finds thin straight scratches and dust the U-Net misses).
   damage_detector:
     weights: weights/restoration/damage_seg_v2.pt
     conf: 0.1       # default threshold; held-out real photos: IoU 0.326 at 0.1 vs 0.153 at 0.25
@@ -35,7 +35,7 @@ restoration:
     max_det: 1000   # old photos can have hundreds of dust specks; Ultralytics' default is 300
     dilate: 1       # px added around the mask so inpainting covers the scratch edges
     device: cpu
-  # Pretrained "Bringing Old Photos Back to Life" (Microsoft, MIT License): stages 1-2 only,
+  # Scratch U-Net + restoration network (VAE + latent mapping), inference only,
   # weights from scripts/download_old_photo_model.py (src/restoration/old_photo_model/).
   # Used by the repair step's "model" option (scratch detection + filling). Without the files
   # the repair step uses the classical detector.
@@ -57,7 +57,7 @@ restoration:
     low_resolution_side: 900
   # Default parameters of each step (the dashboard starts from these).
   defaults:
-    # detector model = Microsoft scratch U-Net + damage_seg_v2; method telea | ns | model (Microsoft network, slow)
+    # detector model = scratch U-Net + damage_seg_v2; method telea | ns | model (restoration network, slow)
     repair: {detector: model, conf: 0.3, sensitivity: 0.5, method: telea, radius: 5}
     denoise: {strength: 5.0}
     white_balance: {strength: 1.0}

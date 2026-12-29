@@ -1,4 +1,4 @@
-"""Fetch only the pretrained inference weights of Microsoft's "Bringing Old Photos Back to Life".
+"""Fetch only the pretrained inference weights of the old-photo restoration model.
 
 The release file global_checkpoints.zip is 2 GB, mostly training state (optimizers,
 discriminators). This script reads the zip over HTTP range requests and extracts only the files
@@ -6,8 +6,8 @@ inference needs, keeps just the network weights, stores them as float16 in
 weights/restoration/old_photo_model/ and writes a manifest. By default it fetches the scratch
 model the dashboard uses (detection + restoration: ~690 MB transferred, ~220 MB on disk); the
 model for photos without scratches is optional (--with-quality, ~140 MB more).
-Nothing else from the original repository is downloaded. Code and weights: MIT License,
-Copyright (c) Microsoft Corporation (src/restoration/old_photo_model/LICENSE).
+Nothing else from the release is downloaded. Code and weights: MIT License
+(src/restoration/old_photo_model/LICENSE).
 
 Examples:
     python scripts/download_old_photo_model.py                 # scratch model (what the dashboard uses)
@@ -182,7 +182,7 @@ def main():
     manifest = args.output / "manifest.json"
     previous = json.loads(manifest.read_text(encoding="utf-8")).get("files", {}) if manifest.is_file() else {}
     manifest.write_text(json.dumps({
-        "model": "Bringing Old Photos Back to Life (Wan et al., CVPR 2020), stages 1-2",
+        "model": "old-photo restoration (scratch U-Net + restoration network), stages 1-2",
         "source": RELEASE_URL, "license": "MIT, Copyright (c) Microsoft Corporation",
         "files": {**previous, **entries},
     }, indent=2), encoding="utf-8")

@@ -1,6 +1,4 @@
-# Network definitions needed to run the pretrained models of
-# "Bringing Old Photos Back to Life" (Wan et al., CVPR 2020),
-# https://github.com/microsoft/Bringing-Old-Photos-Back-to-Life
+# Network definitions needed to run the pretrained restoration models.
 #
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License (see LICENSE in this folder).

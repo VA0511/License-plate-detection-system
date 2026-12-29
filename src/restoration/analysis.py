@@ -24,7 +24,7 @@ DEFAULT_THRESHOLDS = {
     "faded_range": 190.0,        # lightness range (p1..p99) below this -> faded -> contrast
     "low_contrast_std": 45.0,    # lightness std below this -> low contrast -> contrast
     "color_cast": 7.0,           # mean a*/b* offset above this -> color cast -> white balance
-    # Share of the photo the trained detectors (Microsoft scratch U-Net + damage_seg_v2) mark as
+    # Share of the photo the trained detectors (scratch U-Net + damage_seg_v2) mark as
     # damage; above this -> repair. On 40 OpenPhoto test pairs: damaged photos median 3.8%,
     # their clean originals median 1.1%; at 2% repair is suggested for 92% of the damaged and
     # 28% of the clean ones. Only the trained detectors' ratio is used: the classical detector

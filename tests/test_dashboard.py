@@ -103,13 +103,13 @@ class RestorationDashboardTest(unittest.TestCase):
         self.assertEqual(at.exception, [])
         detector = next(r for r in at.radio if r.label == "Cách tìm vết hỏng")
         self.assertEqual(detector.value, "model")
-        self.assertTrue(detector.options[0].startswith("Mô hình đã huấn luyện (Microsoft"))
+        self.assertTrue(detector.options[0].startswith("Mô hình đã huấn luyện (U-Net"))
         fill = next(r for r in at.radio if r.label == "Phương pháp vá")
-        self.assertEqual((fill.value, fill.options[-1]), ("telea", "Mạng Microsoft (chậm)"))
-        self.assertTrue(any("mô hình Microsoft" in c and "IoU" in c for c in image_captions(at)))
+        self.assertEqual((fill.value, fill.options[-1]), ("telea", "Mạng phục chế (chậm)"))
+        self.assertTrue(any("mô hình U-Net" in c and "IoU" in c for c in image_captions(at)))
         button(at, "Phục chế").click().run()
         self.assertEqual(at.exception, [])
-        self.assertTrue(any("detector=bringing_old_photos_v1" in c.value and "fill=telea" in c.value
+        self.assertTrue(any("detector=scratch_unet_v1" in c.value and "fill=telea" in c.value
                             for c in at.caption))
         self.assertIn("IoU vết xước", {m.label for m in at.metric})
 

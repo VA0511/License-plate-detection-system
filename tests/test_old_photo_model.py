@@ -1,4 +1,4 @@
-"""Pretrained "Bringing Old Photos Back to Life" model (src/restoration/old_photo_model) in the pipeline."""
+"""Scratch U-Net + restoration network (src/restoration/old_photo_model) in the pipeline."""
 
 import tempfile
 import unittest
