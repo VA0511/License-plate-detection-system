@@ -48,6 +48,19 @@ Mở `http://localhost:8501`. Tab **Phục chế ảnh**: tải ảnh lên hoặ
 
 Các tham số mặc định và ngưỡng gợi ý nằm trong mục `restoration` của [configs/config.yaml](configs/config.yaml).
 
+## Chạy bằng Docker
+
+Chạy dashboard cùng PostgreSQL (lịch sử phục chế) bằng Docker Compose, chỉ dùng CPU:
+
+```powershell
+Copy-Item .env.example .env        # rồi sửa POSTGRES_PASSWORD trong .env
+docker compose up -d --build       # mở http://localhost:8501
+docker compose logs -f app         # xem log
+docker compose down                # dừng (thêm -v để xoá cả dữ liệu PostgreSQL)
+```
+
+Image không chứa trọng số mô hình. `./weights` được gắn vào container (chỉ đọc), nên cần tải trọng số trên máy trước (xem mục dưới); thiếu trọng số thì dashboard dùng bộ phát hiện cổ điển. Ảnh của các lượt đã lưu nằm ở `./data/outputs`, ảnh mẫu đặt ở `./data/samples`. Muốn đổi cổng thì đặt `APP_PORT` trong `.env`. Chạy test trong container: `docker compose exec app python -m unittest discover -s tests -t .`.
+
 ## Mô hình phục chế huấn luyện sẵn (Microsoft)
 
 Chỉ tải các file trọng số cần cho suy luận từ file phát hành 2 GB (đọc từng phần của file zip, không tải cả file, không tải mã nguồn hay thành phần khác của hệ thống gốc), lưu float16 vào `weights/restoration/old_photo_model/`:

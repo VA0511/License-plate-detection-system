@@ -1,0 +1,39 @@
+# Dashboard + PostgreSQL (restoration history).
+#   copy .env.example .env   (then set POSTGRES_PASSWORD)
+#   docker compose up --build
+# Open http://localhost:8501
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: restorer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: photo_restoration
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restorer -d photo_restoration"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    image: photo-restoration:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # The history table is created automatically on first connect.
+      ALPR_DATABASE_URL: postgresql://restorer:${POSTGRES_PASSWORD}@db:5432/photo_restoration
+    ports:
+      - "${APP_PORT:-8501}:8501"
+    volumes:
+      - ./weights:/app/weights:ro                       # model weights (not in Git / not in the image)
+      - ./data/outputs:/app/data/outputs                # images of saved restoration jobs
+      - ./data/samples:/app/data/samples:ro             # optional sample photos
+
+volumes:
+  pgdata:

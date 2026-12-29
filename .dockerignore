@@ -1,0 +1,23 @@
+.git/
+.gitignore
+.venv/
+venv/
+**/__pycache__/
+*.py[cod]
+.vscode/
+.idea/
+.env
+.env.*
+
+# Large or private files are mounted as volumes instead of copied into the image
+data/
+weights/
+runs/
+*.pt
+*.pth
+*.zip
+*.mp4
+*.avi
+*.mkv
+*.db
+*.sqlite3
