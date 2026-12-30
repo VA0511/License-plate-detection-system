@@ -4,11 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 import yaml
 
-from src.restoration.old_photo_model import WEIGHT_FILES, OldPhotoRestorer, OldPhotoSettings, _pad_to, blend_into
+from src.restoration.old_photo_model import WEIGHT_FILES, OldPhotoRestorer, OldPhotoSettings, _pad_to
 from src.restoration.old_photo_model.networks import UNet, build_generator, build_mapping
 from src.restoration.pipeline import MODEL_NAME, STEP_ORDER, detect_damage, restore
 
@@ -25,16 +26,19 @@ def photo(size=(200, 300)):
 
 class FakeRestorer:
     def __init__(self, scratch_available=True):
-        self.settings = type("S", (), {"scratch_available": scratch_available})()
+        self.settings = type("S", (), {"scratch_available": scratch_available, "detection_threshold": 0.4})()
         self.calls = []
 
-    def detect_scratches(self, image, threshold=None):
-        mask = np.zeros(image.shape[:2], np.uint8)
-        mask[50:52, 20:120] = 255
-        return mask
+    def scratch_probability(self, image):
+        probability = np.zeros(image.shape[:2], np.float32)
+        probability[50:52, 20:120] = 0.9
+        return probability
 
-    def restore(self, image, with_scratch=True, mask=None, threshold=None, fill=None):
-        self.calls.append((with_scratch, mask is not None, fill))
+    def detect_scratches(self, image, threshold=None):
+        return ((self.scratch_probability(image) >= (threshold or 0.4)) * 255).astype(np.uint8)
+
+    def restore(self, image, with_scratch=True, mask=None, threshold=None):
+        self.calls.append((with_scratch, mask is not None))
         used = (mask if mask is not None else self.detect_scratches(image)) if with_scratch else None
         return 255 - image, used
 
@@ -81,36 +85,40 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(STEP_ORDER, ["repair", "denoise", "white_balance", "contrast", "sharpen", "upscale"])
 
     def test_model_detector_unites_both_models(self):
-        mask, source = detect_damage(photo(), {"detector": "model", "conf": 0.3, "sensitivity": 0.5},
+        mask, source = detect_damage(photo(), {"detector": "model", "conf": 0.3, "sensitivity": 0.5, "filter": False},
                                      FakeRestorer(), FakeYolo())
         self.assertEqual(source, f"{MODEL_NAME}+damage_seg_v2")
         self.assertTrue(mask[51, 60] and mask[151, 60])  # both models' damage
         self.assertTrue(mask[48, 60] and mask[153, 60])  # grown around each
-        only_ms, source = detect_damage(photo(), {"detector": "model", "sensitivity": 0.5}, FakeRestorer())
+        only_ms, source = detect_damage(photo(), {"detector": "model", "sensitivity": 0.5, "filter": False},
+                                        FakeRestorer())
         self.assertEqual(source, MODEL_NAME)
         self.assertFalse(only_ms[151, 60])
         _, source = detect_damage(photo(), {"detector": "model", "sensitivity": 0.5}, None, FakeYolo())
         self.assertEqual(source, "damage_seg_v2")
 
-    def test_default_fill_is_inpainting(self):
+    def test_default_fill_is_hybrid(self):
         fake = FakeRestorer()
-        result = restore(photo(), {"contrast": {}, "repair": {}}, old_photo_model=fake, damage_model=FakeYolo())
+        image = photo()
+        result = restore(image, {"contrast": {}, "repair": {"filter": False}}, old_photo_model=fake,
+                         damage_model=FakeYolo())
         self.assertEqual([s.key for s in result.steps], ["repair", "contrast"])
-        self.assertEqual(fake.calls, [])  # the network is not run
+        self.assertEqual(fake.calls, [(True, True)])  # network run once, on the detected mask
         info = result.settings()["repair"]
-        self.assertEqual((info["fill"], info["radius"], info["conf"]), ("telea", 5, 0.3))
+        self.assertEqual((info["fill"], info["network"], info["radius"], info["conf"]), ("hybrid", True, 5, 0.3))
         self.assertGreater(info["masked_ratio"], 0)
-        self.assertFalse((result.steps[0].image == photo()).all())
+        repaired = result.steps[0].image
+        far = result.mask == 0
+        far = cv2.erode(far.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+        self.assertTrue((repaired[far] == image[far]).all())  # the network's whole output is not used
+        self.assertFalse((repaired == image).all())
 
-    def test_network_fill(self):
-        fake = FakeRestorer()
-        result = restore(photo(), {"repair": {"method": "model"}}, old_photo_model=fake)
-        self.assertEqual(fake.calls, [(True, True, "full")])  # whole network output, with the detected mask
-        self.assertEqual(result.settings()["repair"]["fill"], "model")
-        self.assertTrue((result.steps[0].image == 255 - photo()).all())
-        # without the network files the same request inpaints
-        result = restore(photo(), {"repair": {"method": "model"}}, old_photo_model=None, damage_model=FakeYolo())
-        self.assertEqual(result.settings()["repair"]["fill"], "telea")
+    def test_hybrid_fill_without_network_inpaints(self):
+        result = restore(photo(), {"repair": {}}, old_photo_model=None, damage_model=FakeYolo())
+        info = result.settings()["repair"]
+        self.assertEqual((info["fill"], info["network"]), ("hybrid", False))
+        with self.assertRaises(ValueError):  # the old fill methods are gone
+            restore(photo(), {"repair": {"method": "telea"}}, damage_model=FakeYolo())
 
     def test_preview_mask_is_reused(self):
         mask, source = detect_damage(photo(), {"detector": "model", "conf": 0.4, "sensitivity": 0.5}, FakeRestorer())
@@ -136,16 +144,6 @@ class PipelineTest(unittest.TestCase):
             detect_damage(photo(), {"detector": "magic", "sensitivity": 0.5})
         with self.assertRaises(ValueError):
             restore(photo(), {"repair": {"detector": "classical", "method": "magic"}})
-
-    def test_blend_keeps_undamaged_pixels(self):
-        image = photo()
-        restored = np.clip(image.astype(int) + 40, 0, 255).astype(np.uint8)  # brighter everywhere
-        mask = np.zeros(image.shape[:2], np.uint8)
-        mask[100:104, 50:250] = 255
-        out = blend_into(image, restored, mask)
-        self.assertTrue((out[:80] == image[:80]).all())  # far from the damage: untouched
-        # inside, the restored pixels are colour-matched back to the photo (no +40 jump)
-        self.assertLess(np.abs(out[101, 60:240].astype(int) - image[101, 60:240]).mean(), 20)
 
 
 @unittest.skipUnless(SETTINGS is not None and SETTINGS.available, "old-photo model weights not downloaded")

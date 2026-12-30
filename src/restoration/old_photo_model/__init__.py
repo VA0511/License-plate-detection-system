@@ -1,11 +1,14 @@
-"""Pretrained old-photo restoration models: scratch detection + global restoration (stage 1 + 2).
+"""Pretrained old-photo restoration models, the four stages of the original pipeline.
 
 Only the learned models are used (MIT License, see LICENSE in this folder):
-  - scratch detection: U-Net that marks scratches/cracks (stage 1 of the original pipeline);
-  - global restoration: VAE encoder (old photos) -> latent mapping -> VAE decoder (clean photos).
-    Without scratches the "quality" mapping removes noise, blur and fading; with scratches the
-    patch-attention mapping also fills the detected scratches from similar parts of the photo.
-The face-enhancement stage (separate model plus dlib face detection) is not included.
+  - stage 1, scratch detection: U-Net that marks scratches/cracks;
+  - stage 2, global restoration: VAE encoder (old photos) -> latent mapping -> VAE decoder (clean
+    photos). Without scratches the "quality" mapping removes noise, blur and fading; with scratches
+    the patch-attention mapping also fills the detected scratches from similar parts of the photo;
+  - stage 3, face enhancement: faces found with dlib (frontal detector + 68-point landmarks) are
+    aligned to 256 x 256 and restored by a SPADE generator (face_networks.py);
+  - stage 4, blending: each restored face is colour-matched to the aligned face, warped back and
+    blended into the restored photo with a feathered mask.
 
 Weights come from scripts/download_old_photo_model.py (only the inference files are fetched
 from the 2 GB release, stored as float16). Torch is imported lazily: without the weights the rest
@@ -30,7 +33,11 @@ WEIGHT_FILES = {
     "mapping_quality": "mapping_quality.pth",
     "mapping_scratch": "mapping_Patch_Attention.pth",
     "detection": "scratch_detection.pth",
+    "face": "face_enhancement_256.pth",       # stage 3 generator (Setting_9_epoch_100)
 }
+LANDMARK_FILE = "shape_predictor_68_face_landmarks.dat"  # dlib's 68-point landmark model (stage 3/4)
+SCRATCH_KEYS = ("vae_a", "vae_b_scratch", "mapping_scratch", "detection")
+QUALITY_KEYS = ("vae_a", "vae_b_quality", "mapping_quality")
 
 
 @dataclass(frozen=True)
@@ -40,7 +47,8 @@ class OldPhotoSettings:
     detection_threshold: float = 0.4  # original value
     mask_dilation: int = 3       # original value for the patch-attention model (3x3 kernel, iterations)
     detection_side: int = 256    # shorter side the scratch U-Net runs at (original: 256)
-    fill: str = "full"           # full: whole network output (original); blend: output only on the damage
+    face_size: int = 256         # aligned face size of the face model (original, non-HR)
+    face_scale: float = 1.3      # target_face_scale of the original alignment
     device: str = "cpu"
     threads: int = 0             # torch CPU threads, 0 = torch default
 
@@ -54,14 +62,29 @@ class OldPhotoSettings:
                    detection_threshold=float(config.get("detection_threshold", cls.detection_threshold)),
                    mask_dilation=int(config.get("mask_dilation", cls.mask_dilation)),
                    detection_side=int(config.get("detection_side", cls.detection_side)),
-                   fill=str(config.get("fill", cls.fill)),
+                   face_scale=float(config.get("face_scale", cls.face_scale)),
                    device=str(config.get("device", cls.device)), threads=int(config.get("threads", cls.threads)))
 
     def missing_files(self, with_scratch: bool = True) -> list[str]:
         """Files missing for the scratch model (detection + scratch restoration) or the no-scratch model."""
-        needed = ["vae_a", "vae_b_scratch", "mapping_scratch", "detection"] if with_scratch else \
-            ["vae_a", "vae_b_quality", "mapping_quality"]
+        needed = SCRATCH_KEYS if with_scratch else QUALITY_KEYS
         return [WEIGHT_FILES[k] for k in needed if not (self.weights_dir / WEIGHT_FILES[k]).is_file()]
+
+    def missing_face_files(self) -> list[str]:
+        """Files missing for face enhancement (stage 3/4): the face generator and dlib's landmarks."""
+        names = [WEIGHT_FILES["face"], LANDMARK_FILE]
+        return [name for name in names if not (self.weights_dir / name).is_file()]
+
+    @property
+    def face_available(self) -> bool:
+        """Face enhancement needs its weights and the dlib package."""
+        if self.missing_face_files():
+            return False
+        try:
+            import dlib  # noqa: F401
+        except ImportError:
+            return False
+        return True
 
     @property
     def scratch_available(self) -> bool:
@@ -78,39 +101,6 @@ class OldPhotoSettings:
         return self.scratch_available or self.quality_available
 
 
-def _match_colours(source: np.ndarray, target: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """Map each channel of ``source`` onto ``target``'s tones (quantile mapping on valid pixels)."""
-    out = np.empty_like(source)
-    for channel in range(source.shape[2]):
-        src = np.sort(source[..., channel][valid])
-        dst = np.sort(target[..., channel][valid])
-        if src.size < 100:
-            return source.copy()
-        ranks = np.searchsorted(src, np.arange(256), side="left") / src.size
-        lut = np.interp(np.clip(ranks, 0, 1), np.linspace(0, 1, dst.size), dst)
-        out[..., channel] = np.clip(lut, 0, 255).astype(np.uint8)[source[..., channel]]
-    return out
-
-
-def blend_into(image: np.ndarray, restored: np.ndarray, mask: np.ndarray, grow: int = 2,
-               feather: float = 1.5) -> np.ndarray:
-    """Paste ``restored`` into ``image`` only where ``mask`` is set, colour-matched to ``image``.
-
-    The networks change the whole photo (tones, fine texture, resolution when run smaller); this
-    keeps every undamaged pixel and uses the network only to fill the damage.
-    """
-    damage = mask > 0
-    if not damage.any():
-        return image.copy()
-    away = cv2.dilate(damage.astype(np.uint8), np.ones((15, 15), np.uint8)) == 0
-    matched = _match_colours(restored, image, away) if away.sum() > 1000 else restored
-    area = cv2.dilate(damage.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
-                                                                         (2 * grow + 1, 2 * grow + 1)))
-    alpha = cv2.GaussianBlur(area.astype(np.float32), (0, 0), feather) if feather > 0 else area.astype(np.float32)
-    alpha = np.maximum(alpha, damage.astype(np.float32))[..., None]
-    return (image.astype(np.float32) * (1 - alpha) + matched.astype(np.float32) * alpha).round().astype(np.uint8)
-
-
 def _pad_to(tensor, multiple: int, mode: str = "reflect"):
     import torch.nn.functional as F
 
@@ -121,6 +111,52 @@ def _pad_to(tensor, multiple: int, mode: str = "reflect"):
     if mode == "reflect" and (pad_h >= height or pad_w >= width):
         mode = "replicate"
     return F.pad(tensor, (0, pad_w, 0, pad_h), mode=mode)
+
+
+# ---------------------------------------------------------------------- stage 3/4 helpers (face alignment)
+
+_FACE_POINTS = np.array([196.0, 226.0, 316.0, 226.0, 256.0, 286.0, 220.0, 360.4, 292.0, 360.4],
+                        np.float32).reshape(5, 2)  # eyes, nose, mouth corners on a 512 template
+
+
+def _five_points(landmarks) -> np.ndarray:
+    """Eye centres, nose tip and mouth corners from dlib's 68 landmarks (original ``search``)."""
+    point = lambda i: (landmarks.part(i).x, landmarks.part(i).y)  # noqa: E731
+    (x1, y1), (x2, y2), (x3, y3), (x4, y4) = point(36), point(39), point(42), point(45)
+    return np.array([[int((x1 + x2) / 2), int((y1 + y2) / 2)], [int((x3 + x4) / 2), int((y3 + y4) / 2)],
+                     point(30), point(48), point(54)], np.float64)
+
+
+def _alignment(landmark: np.ndarray, size: int, scale: float):
+    """Similarity transform from the aligned face (size x size) to the photo (original
+    ``compute_transformation_matrix``, normalize=False)."""
+    from skimage.transform import SimilarityTransform
+
+    standard = _FACE_POINTS / 256.0 - 1.0  # [-1, 1]
+    target = (standard * scale + 1) / 2 * size
+    affine = SimilarityTransform()
+    affine.estimate(target, landmark)
+    return affine
+
+
+def _match_histograms(source: np.ndarray, reference: np.ndarray) -> np.ndarray:
+    """Per-channel histogram matching of ``source`` onto ``reference`` (original ``match_histograms``)."""
+    out = np.empty_like(source)
+    for channel in range(source.shape[2]):
+        src_cdf = np.cumsum(np.bincount(source[..., channel].ravel(), minlength=256)).astype(np.float64)
+        ref_cdf = np.cumsum(np.bincount(reference[..., channel].ravel(), minlength=256)).astype(np.float64)
+        src_cdf /= src_cdf[-1]
+        ref_cdf /= ref_cdf[-1]
+        lookup = np.clip(np.searchsorted(ref_cdf, src_cdf, side="left"), 0, 255).astype(np.uint8)
+        out[..., channel] = lookup[source[..., channel]]
+    return out
+
+
+def _blur_blend(face: np.ndarray, image: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Original ``blur_blending_cv2``: eroded, blurred mask; float arrays 0..255 in, 0..255 out."""
+    mask = cv2.erode(mask * 255.0, np.ones((9, 9), np.uint8), iterations=3)
+    mask = cv2.GaussianBlur(mask, (25, 25), 0) / 255.0
+    return np.clip(face * mask + (1 - mask) * image, 0, 255)
 
 
 class OldPhotoRestorer:
@@ -148,6 +184,10 @@ class OldPhotoRestorer:
 
             if key == "detection":
                 net = networks.UNet()
+            elif key == "face":
+                from src.restoration.old_photo_model.face_networks import SPADEGenerator
+
+                net = SPADEGenerator(load_size=self.settings.face_size)
             elif key.startswith("vae"):
                 net = networks.build_generator()
             else:
@@ -185,8 +225,12 @@ class OldPhotoRestorer:
 
     def detect_scratches(self, image: np.ndarray, threshold: float | None = None) -> np.ndarray:
         """uint8 mask (255 = scratch) the size of ``image`` (not dilated)."""
-        torch, F = self.torch, self.torch.nn.functional
         threshold = self.settings.detection_threshold if threshold is None else float(threshold)
+        return ((self.scratch_probability(image) >= threshold) * 255).astype(np.uint8)
+
+    def scratch_probability(self, image: np.ndarray) -> np.ndarray:
+        """float32 scratch probability (0..1) per pixel, the size of ``image``."""
+        torch, F = self.torch, self.torch.nn.functional
         short = self.settings.detection_side
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
         tensor = ((torch.from_numpy(gray)[None, None] - 0.5) / 0.5).to(self.device)
@@ -198,21 +242,17 @@ class OldPhotoRestorer:
             size = (short, int(round(width / height * short / 16) * 16))
         with torch.no_grad():
             prob = torch.sigmoid(self._load("detection")(F.interpolate(tensor, size, mode="bilinear")))
-        prob = F.interpolate(prob, (height, width), mode="nearest")[0, 0].cpu().numpy()
-        return ((prob >= threshold) * 255).astype(np.uint8)
+        return F.interpolate(prob, (height, width), mode="nearest")[0, 0].cpu().numpy().astype(np.float32)
 
     # ------------------------------------------------------------------ stage 2: global restoration
 
     def restore(self, image: np.ndarray, with_scratch: bool = True, mask: np.ndarray | None = None,
-                threshold: float | None = None, fill: str | None = None) -> tuple[np.ndarray, np.ndarray | None]:
+                threshold: float | None = None) -> tuple[np.ndarray, np.ndarray | None]:
         """Restored photo (same size as ``image``) and the scratch mask used (None without scratches).
 
         with_scratch: also detect (or use ``mask``) and fill scratches; needs the scratch files.
-        fill (scratch mode): "full" returns the network's whole output, as the original code does;
-        "blend" keeps the photo and uses the output only on the (dilated) scratches, colour-matched
-        (measured equal to inpainting on the same mask). Default: settings.fill.
+        The network re-renders the whole photo (stage 2); faces are enhanced by ``enhance_faces``.
         """
-        fill = self.settings.fill if fill is None else fill
         torch = self.torch
         if with_scratch and not self.settings.scratch_available:
             raise FileNotFoundError(f"Scratch model files missing: {', '.join(self.settings.missing_files(True))}")
@@ -249,7 +289,54 @@ class OldPhotoRestorer:
             result = cv2.resize(result, (original_w, original_h), interpolation=cv2.INTER_CUBIC)
             if used_mask is not None:
                 used_mask = cv2.resize(used_mask, (original_w, original_h), interpolation=cv2.INTER_NEAREST)
-        if with_scratch and fill == "blend":
-            scale = max(1.0, original_w / width)
-            result = blend_into(image, result, used_mask, grow=int(round(self.settings.mask_dilation * scale)) + 1)
         return result, used_mask
+
+    # ------------------------------------------------------------------ stage 3/4: faces
+
+    def _face_tools(self):
+        if "dlib" not in self._nets:
+            import dlib
+
+            self._nets["dlib"] = (dlib.get_frontal_face_detector(),
+                                  dlib.shape_predictor(str(self.settings.weights_dir / LANDMARK_FILE)))
+        return self._nets["dlib"]
+
+    def enhance_faces(self, image: np.ndarray) -> tuple[np.ndarray, int]:
+        """Stages 3 and 4 on a restored photo: every face dlib finds is aligned, restored by the face
+        generator, colour-matched and blended back. Returns the photo and the number of faces."""
+        from skimage.transform import warp
+
+        if not self.settings.face_available:
+            raise FileNotFoundError(f"Face model files missing in {self.settings.weights_dir}: "
+                                    f"{', '.join(self.settings.missing_face_files()) or 'dlib package'} "
+                                    "(run scripts/download_old_photo_model.py)")
+        torch = self.torch
+        detector, predictor = self._face_tools()
+        rgb = np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        faces = detector(rgb)
+        if len(faces) == 0:
+            return image.copy(), 0
+        height, width = rgb.shape[:2]
+        size = self.settings.face_size
+        generator = self._load("face")
+        blended = rgb.astype(np.float64)
+        for face in faces:
+            landmark = _five_points(predictor(rgb, face))
+            affine = _alignment(landmark, size, self.settings.face_scale)
+            aligned = warp(rgb, affine, output_shape=(size, size, 3), preserve_range=True)
+            forward_mask = warp(np.ones_like(rgb), affine, output_shape=(size, size, 3), order=0, preserve_range=True)
+            # stage 3: the original saves the aligned face as 8-bit PNG, reloads it and normalises to -1..1
+            face_u8 = np.clip(aligned + 0.5, 0, 255).astype(np.uint8)
+            tensor = torch.from_numpy(face_u8.astype(np.float32) / 255.0).permute(2, 0, 1)[None]
+            with torch.no_grad():
+                out = generator(((tensor - 0.5) / 0.5).to(self.device))
+            restored = ((out[0].clamp(-1, 1) + 1) / 2 * 255 + 0.5).clamp(0, 255).byte().permute(1, 2, 0).cpu().numpy()
+            # stage 4: histogram colour matching, warp back, feathered blending
+            restored = _match_histograms(restored, aligned.astype(np.uint8))
+            back = warp(restored, affine.inverse, output_shape=(height, width, 3), order=3, preserve_range=True)
+            back_mask = warp(forward_mask, affine.inverse, output_shape=(height, width, 3), order=0,
+                             preserve_range=True)
+            blended = _blur_blend(back.astype(np.float32), blended.astype(np.float32),
+                                  back_mask.astype(np.float32)).astype(np.float64)
+        result = np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+        return cv2.cvtColor(result, cv2.COLOR_RGB2BGR), len(faces)

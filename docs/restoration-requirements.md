@@ -38,12 +38,12 @@ Kịch bản điển hình: người dùng tải ảnh lên → hệ thống hi�
 
 ### Giai đoạn 2 – mô hình tự huấn luyện
 
-- Mô hình phân đoạn vùng hư hỏng (YOLOv8-seg) huấn luyện trên dữ liệu hư hỏng giả lập (vết xước, nếp gấp, vết ố, góc rách); thay bộ phát hiện cổ điển khi có trọng số. **Đã có:** `damage_seg_v2.pt` (giả lập + OpenPhoto), cấu hình tại `restoration.damage_detector`; dùng ở bước sửa vết xước cùng U-Net tìm vết xước (hợp hai mặt nạ: xoá 71% vết hỏng so với 60% khi dùng riêng).
+- Mô hình phân đoạn vùng hư hỏng (YOLOv8-seg) huấn luyện trên dữ liệu hư hỏng giả lập (vết xước, nếp gấp, vết ố, góc rách). **Đã có** `damage_seg_v2.pt` (giả lập + OpenPhoto); không còn dùng ở bước sửa vết xước, script sinh dữ liệu và huấn luyện vẫn giữ.
 - Vá vùng hư hỏng bằng mô hình học sâu (ví dụ LaMa) khi vùng hỏng lớn.
 
 ### Giai đoạn 3 – mô hình có sẵn (tùy chọn)
 
-- **Đã có:** mô hình phục chế ảnh cũ huấn luyện sẵn, giai đoạn 1–2 (tìm vết xước + phục chế toàn ảnh), U-Net tìm vết xước là một phần của lựa chọn "Mô hình đã huấn luyện" ở bước sửa vết xước; mạng phục chế là một cách vá (chậm); giao diện các bước giữ nguyên. Bước sửa vết xước được gợi ý khi các mô hình đánh dấu trên 2% ảnh. Trọng số tải riêng bằng `scripts/download_old_photo_model.py`, thiếu thì dùng bộ phát hiện cổ điển.
+- **Đã có:** mô hình phục chế ảnh cũ huấn luyện sẵn, đủ 4 giai đoạn của quy trình gốc (tìm vết xước bằng U-Net, phục chế toàn ảnh, phục hồi khuôn mặt bằng dlib + mạng SPADE, ghép khuôn mặt trở lại ảnh) là toàn bộ bước sửa vết xước; damage_seg_v2, bộ phát hiện cổ điển, bộ lọc mặt nạ và các cách vá trước đó đã gỡ; giao diện các bước giữ nguyên. Bước sửa vết xước được gợi ý khi U-Net đánh dấu trên 2% ảnh. Trọng số tải riêng bằng `scripts/download_old_photo_model.py`; thiếu thì bước sửa vết xước bị tắt.
 
 - Tăng độ phân giải bằng mô hình học sâu (Real-ESRGAN hoặc mô hình nhẹ hơn của OpenCV).
 - Phục hồi khuôn mặt (ví dụ GFPGAN).

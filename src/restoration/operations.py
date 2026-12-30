@@ -75,63 +75,6 @@ def is_grayscale(image: np.ndarray, tolerance: float = 4.0) -> bool:
     return float(np.mean(np.abs(b - g)) + np.mean(np.abs(g - r))) / 2 < tolerance
 
 
-# ---------------------------------------------------------------------- damage
-
-
-def detect_scratches(image: np.ndarray, sensitivity: float = 0.5, min_length: int | None = None,
-                     max_width: float = 6.0, window: int = 11, dilate: int = 1) -> np.ndarray:
-    """Mask (uint8 0/255) of long, thin defects: scratches, cracks, hair lines.
-
-    A median filter erases lines much thinner than its window, so the difference between
-    the photo and its median-filtered copy keeps thin features while broad edges largely
-    cancel. A component is kept only if it is long (``min_length``, by default 3.5% of the
-    longer image side) and thin (mean width = area / length of its rotated bounding box
-    <= ``max_width`` px). Higher sensitivity finds fainter scratches and more false alarms.
-
-    Tuned on synthetic damage (6 samples): IoU 0.45, precision 0.74, recall 0.53, and 1.8%
-    of pixels flagged on clean photos (the previous 7x7 window, length >= 12 version:
-    IoU 0.29, recall 0.31, 4.7% flagged). Thin real details (wires, poles) are still found,
-    which is why the dashboard shows the mask before repairing.
-    """
-    sensitivity = float(np.clip(sensitivity, 0.0, 1.0))
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    if min_length is None:
-        min_length = max(20, int(round(0.035 * max(gray.shape))))
-    difference = cv2.absdiff(gray, cv2.medianBlur(gray, int(window) | 1))
-    # Thresholds from strict (60) down to the one for this sensitivity; the kept components of
-    # every level are merged. A single low threshold would glue scratches to nearby texture,
-    # making them too wide to keep, so higher sensitivity could find fewer scratches. The
-    # union makes the result monotonic: raising the sensitivity only adds to the mask.
-    lowest = 15 + (1.0 - sensitivity) * 45
-    levels = [t for t in (60.0, 50.0, 40.0, 30.0, 20.0) if t > lowest] + [lowest]
-    mask = np.zeros_like(gray)
-    for threshold in levels:
-        candidates = (difference > threshold).astype(np.uint8)
-        count, labels, stats, _ = cv2.connectedComponentsWithStats(candidates, connectivity=8)
-        keep = np.zeros(count, dtype=bool)
-        for label in range(1, count):
-            x, y, w, h, area = stats[label]
-            if max(w, h) < min_length:
-                continue
-            points = np.column_stack(np.nonzero(labels[y:y + h, x:x + w] == label)).astype(np.float32)
-            length = max(cv2.minAreaRect(points)[1]) or 1.0
-            keep[label] = area / length <= max_width
-        mask[keep[labels]] = 255
-    if dilate > 0 and mask.any():
-        mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dilate + 1, 2 * dilate + 1)))
-    return mask
-
-
-def inpaint(image: np.ndarray, mask: np.ndarray, method: str = "telea", radius: int = 3) -> np.ndarray:
-    """Fill the masked pixels from their surroundings (Telea or Navier-Stokes)."""
-    if mask is None or not np.any(mask):
-        return image.copy()
-    if mask.shape[:2] != image.shape[:2]:
-        mask = cv2.resize(mask, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_NEAREST)
-    flag = cv2.INPAINT_NS if method == "ns" else cv2.INPAINT_TELEA
-    return cv2.inpaint(image, (mask > 0).astype(np.uint8) * 255, int(radius), flag)
-
-
 # ---------------------------------------------------------------------- tone, noise, detail
 
 

@@ -104,12 +104,13 @@ class RestorationDashboardTest(unittest.TestCase):
         detector = next(r for r in at.radio if r.label == "Cách tìm vết hỏng")
         self.assertEqual(detector.value, "model")
         self.assertTrue(detector.options[0].startswith("Mô hình đã huấn luyện (U-Net"))
-        fill = next(r for r in at.radio if r.label == "Phương pháp vá")
-        self.assertEqual((fill.value, fill.options[-1]), ("telea", "Mạng phục chế (chậm)"))
+        self.assertFalse(any(r.label == "Phương pháp vá" for r in at.radio))  # one fill: the hybrid
+        self.assertTrue(next(c for c in at.checkbox if c.key == "p_filter").value)  # filter on by default
+        self.assertIn("Hạt ảnh trong vùng vá", {s.label for s in at.slider})
         self.assertTrue(any("mô hình U-Net" in c and "IoU" in c for c in image_captions(at)))
         button(at, "Phục chế").click().run()
         self.assertEqual(at.exception, [])
-        self.assertTrue(any("detector=scratch_unet_v1" in c.value and "fill=telea" in c.value
+        self.assertTrue(any("detector=scratch_unet_v1" in c.value and "fill=hybrid" in c.value
                             for c in at.caption))
         self.assertIn("IoU vết xước", {m.label for m in at.metric})
 

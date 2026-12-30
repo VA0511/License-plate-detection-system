@@ -9,6 +9,7 @@ import numpy as np
 import ultralytics
 
 from src.restoration import operations as ops
+from src.restoration.hybrid_fill import HybridSettings, hybrid_fill
 from src.restoration.analysis import analyze_image, estimate_noise
 from src.restoration.degrade import DegradeParams, degrade
 from src.restoration.metrics import compare, mask_iou, psnr, ssim
@@ -52,7 +53,7 @@ class OperationsTest(unittest.TestCase):
 
     def test_operations_return_new_images_of_same_size(self):
         for function in (lambda x: ops.denoise(x, 5), ops.white_balance, ops.restore_contrast, ops.sharpen,
-                         lambda x: ops.inpaint(x, np.zeros(x.shape[:2], np.uint8))):
+                         lambda x: hybrid_fill(x, np.zeros(x.shape[:2], np.uint8), None)):
             original = self.clean.copy()
             output = function(self.clean)
             self.assertEqual(output.shape, self.clean.shape)
@@ -73,10 +74,10 @@ class OperationsTest(unittest.TestCase):
         more_sensitive = ops.detect_scratches(sample.image, 0.9) > 0
         self.assertGreaterEqual(np.logical_and(more_sensitive, truth).sum(), hits)
 
-    def test_inpainting_removes_scratches(self):
+    def test_repair_fill_removes_scratches(self):
         sample = degrade(self.clean, DegradeParams(scratches=15, noise_sigma=0, blur_sigma=0, fade=0, yellow_cast=0,
                                                    jpeg_quality=100, seed=5))
-        repaired = ops.inpaint(sample.image, sample.scratch_mask)
+        repaired = hybrid_fill(sample.image, sample.scratch_mask, None, HybridSettings(grain=0))
         self.assertGreater(psnr(repaired, self.clean), psnr(sample.image, self.clean) + 3)
 
     def test_denoise_reduces_noise(self):

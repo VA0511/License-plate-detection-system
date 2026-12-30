@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 import cv2
 import numpy as np
 
-from src.restoration.operations import detect_scratches, is_grayscale
+from src.restoration.operations import is_grayscale
 
 ANALYSIS_SIDE = 1024
 
@@ -24,11 +24,8 @@ DEFAULT_THRESHOLDS = {
     "faded_range": 190.0,        # lightness range (p1..p99) below this -> faded -> contrast
     "low_contrast_std": 45.0,    # lightness std below this -> low contrast -> contrast
     "color_cast": 7.0,           # mean a*/b* offset above this -> color cast -> white balance
-    # Share of the photo the trained detectors (scratch U-Net + damage_seg_v2) mark as
-    # damage; above this -> repair. On 40 OpenPhoto test pairs: damaged photos median 3.8%,
-    # their clean originals median 1.1%; at 2% repair is suggested for 92% of the damaged and
-    # 28% of the clean ones. Only the trained detectors' ratio is used: the classical detector
-    # flags ~1.8% of clean photos, about as much as real scratches cover.
+    # Share of the photo the scratch U-Net marks as damage; above this -> repair.
+    # Tuned when the U-Net was used together with another detector; re-check for the U-Net alone.
     "scratch_ratio": 0.02,
     "low_resolution_side": 900,  # long side below this -> upscale
 }
@@ -107,13 +104,13 @@ def estimate_noise(gray: np.ndarray, block: int = 8, percentile: float = 10.0) -
     return float(np.percentile(blocks, percentile))
 
 
-def analyze_image(image: np.ndarray, thresholds: dict | None = None, scratch_sensitivity: float = 0.5,
+def analyze_image(image: np.ndarray, thresholds: dict | None = None,
                   damage_ratio: float | None = None) -> ImageAnalysis:
     """Measurements and suggested steps.
 
-    damage_ratio: share of the photo the trained damage detectors mark (see pipeline.detect_damage);
-    shown as the scratch ratio and used to suggest repair. Without it the classical detector's
-    ratio is shown, and repair is not suggested.
+    damage_ratio: share of the photo the scratch U-Net marks (see pipeline.detect_damage); shown
+    as the scratch ratio and used to suggest repair. Without it (no model) the ratio is 0 and
+    repair is not suggested.
     """
     limits = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     height, width = image.shape[:2]
@@ -127,10 +124,7 @@ def analyze_image(image: np.ndarray, thresholds: dict | None = None, scratch_sen
     cast = 0.0 if grayscale else float(np.hypot(lab[..., 1].mean() - 128, lab[..., 2].mean() - 128))
     spread = float(np.hypot(lab[..., 1].std(), lab[..., 2].std()))
     toned = not grayscale and cast > limits["color_cast"] and spread < TONED_SPREAD_RATIO * cast
-    if damage_ratio is None:
-        scratch_ratio = float(np.count_nonzero(detect_scratches(small, scratch_sensitivity)) / gray.size)
-    else:
-        scratch_ratio = float(damage_ratio)
+    scratch_ratio = 0.0 if damage_ratio is None else float(damage_ratio)
 
     full_gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)  # noise is measured at full resolution
     result = ImageAnalysis(

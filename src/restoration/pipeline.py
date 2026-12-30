@@ -5,17 +5,10 @@ Repairing first keeps the denoiser from smearing scratches into the photo; upsca
 last avoids enlarging noise. Each step returns a new image, kept for display and
 evaluation, with its run time.
 
-The repair step's "model" detector combines two trained models: the scratch U-Net
-(src/restoration/old_photo_model; finds cracks, wavy "ripple" lines, blotches) and the
-YOLOv8-seg damage_seg_v2 (finds thin straight scratches and dust the U-Net misses). The marked
-pixels are filled by inpainting (Telea / Navier-Stokes) or by the restoration network ("model",
-which re-renders the whole photo and is ~20x slower).
-The "classical" detector finds scratches with a median filter.
-
-Measured (evaluation script in the Git history) on 12 damaged photos with their clean originals
-(6 OpenPhoto, 6 synthetic): share of the damage removed, U-Net alone 60%, damage_seg_v2 alone
-59%, both 71%, classical 28%; inpainting and the network fill the same pixels about equally
-well (60% vs 56% with the U-Net mask), inpainting in ~3 s instead of ~60 s per photo on CPU.
+The repair step runs the pretrained old-photo restoration model (src/restoration/old_photo_model)
+as its original pipeline does: (1) the scratch U-Net marks the damage, (2) the restoration network
+re-renders the whole photo with the marked scratches filled, (3) faces are found (dlib), aligned and
+restored by the face network, (4) the restored faces are blended back into the photo.
 """
 
 from __future__ import annotations
@@ -25,20 +18,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-import cv2
 import numpy as np
 
 from src.restoration import operations as ops
 
 if TYPE_CHECKING:
-    from src.restoration.damage_model import DamageModel
     from src.restoration.old_photo_model import OldPhotoRestorer
 
-DETECTORS = ("model", "classical")
-FILL_METHODS = ("telea", "ns", "model")
 MODEL_NAME = "scratch_unet_v1"
-UNET_GROW = 3    # px added around the U-Net mask (its mask hugs the scratch core)
-YOLO_GROW = 2    # px added around the damage_seg_v2 mask
 
 
 @dataclass(frozen=True)
@@ -50,8 +37,8 @@ class StepSpec:
 
 
 STEPS: list[StepSpec] = [
-    StepSpec("repair", "Sửa vết xước", "Tìm vết xước/đường nứt/bụi và vá lại từ vùng xung quanh.",
-             {"detector": "model", "conf": 0.3, "sensitivity": 0.5, "method": "telea", "radius": 5}),
+    StepSpec("repair", "Sửa vết xước", "Tìm vết xước, phục chế toàn ảnh và phục hồi khuôn mặt bằng mô hình đã huấn luyện.",
+             {"conf": 0.3, "faces": True}),
     StepSpec("denoise", "Khử nhiễu", "Giảm nhiễu hạt (non-local means trên độ sáng, làm mịn kênh màu).",
              {"strength": 5.0}),
     StepSpec("white_balance", "Cân bằng trắng", "Sửa ám màu (vàng, xanh) theo giả định gray-world.",
@@ -99,46 +86,26 @@ def model_ready(old_photo_model: "OldPhotoRestorer | None") -> bool:
     return old_photo_model is not None and old_photo_model.settings.scratch_available
 
 
-def _grow(mask: np.ndarray, pixels: int) -> np.ndarray:
-    if pixels <= 0 or not mask.any():
-        return mask
-    size = 2 * pixels + 1
-    return cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+class ModelMissingError(RuntimeError):
+    """The repair step needs the pretrained model's weights (scripts/download_old_photo_model.py)."""
 
 
-def detect_damage(image: np.ndarray, params: dict, old_photo_model: "OldPhotoRestorer | None" = None,
-                  damage_model: "DamageModel | None" = None) -> tuple[np.ndarray, str]:
-    """Mask of the damage the repair step will fix, and the name of the detector(s) that made it.
-
-    params["detector"]: "model" = the scratch U-Net (threshold params["conf"]) united with
-    damage_seg_v2 (its own threshold) when each is available; "classical" = median-filter
-    detector (params["sensitivity"]), also used when neither model is available.
-    """
-    detector = params.get("detector", "model")
-    if detector not in DETECTORS:
-        raise ValueError(f"Unknown damage detector: {detector!r} (expected one of {DETECTORS})")
-    if detector == "model" and (model_ready(old_photo_model) or damage_model is not None):
-        mask, names = np.zeros(image.shape[:2], np.uint8), []
-        if model_ready(old_photo_model):
-            mask |= _grow(old_photo_model.detect_scratches(image, params.get("conf")), UNET_GROW)
-            names.append(MODEL_NAME)
-        if damage_model is not None:
-            mask |= _grow(damage_model.detect(image), YOLO_GROW)
-            names.append(damage_model.name)
-        return mask, "+".join(names)
-    return ops.detect_scratches(image, params["sensitivity"]), "classical"
+def detect_damage(image: np.ndarray, params: dict, old_photo_model: "OldPhotoRestorer | None") -> tuple[np.ndarray, str]:
+    """Stage 1: scratch mask (uint8, 255 = scratch) of the U-Net at threshold params["conf"], and its name."""
+    if not model_ready(old_photo_model):
+        raise ModelMissingError("Scratch model files missing (run scripts/download_old_photo_model.py)")
+    return old_photo_model.detect_scratches(image, params.get("conf")), MODEL_NAME
 
 
 def restore(image: np.ndarray, settings: dict, mask: np.ndarray | None = None, models_dir: str | Path | None = None,
             config_defaults: dict | None = None, progress: Callable[[str], None] | None = None,
-            mask_source: str = "given", old_photo_model: "OldPhotoRestorer | None" = None,
-            damage_model: "DamageModel | None" = None) -> RestorationResult:
+            mask_source: str = "given", old_photo_model: "OldPhotoRestorer | None" = None) -> RestorationResult:
     """Run the enabled steps.
 
     settings: {step_key: params or {}} for the steps to run (missing keys are skipped);
-    mask: damage mask for the repair step (detected automatically when None, see detect_damage);
+    mask: scratch mask for the repair step (detected by the U-Net when None, see detect_damage);
     mask_source: detector name stored with a given mask;
-    old_photo_model, damage_model: trained models used by the repair step (detection, "model" fill).
+    old_photo_model: the pretrained model the repair step runs (stages 1-4).
     """
     unknown = set(settings) - set(STEP_ORDER)
     if unknown:
@@ -156,20 +123,18 @@ def restore(image: np.ndarray, settings: dict, mask: np.ndarray | None = None, m
         info: dict = {}
         if key == "repair":
             if mask is not None:
+                if not model_ready(old_photo_model):
+                    raise ModelMissingError("Scratch model files missing (run scripts/download_old_photo_model.py)")
                 used_mask, info["detector"] = mask, mask_source
             else:
-                used_mask, info["detector"] = detect_damage(current, params, old_photo_model, damage_model)
+                used_mask, info["detector"] = detect_damage(current, params, old_photo_model)
             info["masked_ratio"] = round(float(np.count_nonzero(used_mask)) / used_mask.size, 5)
-            method = params["method"]
-            if method not in FILL_METHODS:
-                raise ValueError(f"Unknown fill method: {method!r} (expected one of {FILL_METHODS})")
-            if method == "model" and not model_ready(old_photo_model):
-                method = "telea"
-            if method == "model":
-                output, _ = old_photo_model.restore(current, with_scratch=True, mask=used_mask, fill="full")
-            else:
-                output = ops.inpaint(current, used_mask, method, int(params["radius"]))
-            info["fill"] = method
+            output, _ = old_photo_model.restore(current, with_scratch=True, mask=used_mask)  # stage 2
+            use_faces = bool(params.get("faces", True)) and old_photo_model.settings.face_available
+            info["faces"] = 0
+            if use_faces:  # stages 3-4
+                output, info["faces"] = old_photo_model.enhance_faces(output)
+            info["face_enhancement"] = use_faces
         elif key == "denoise":
             output = ops.denoise(current, params["strength"])
         elif key == "white_balance":

@@ -1,8 +1,9 @@
 ultralytics
-opencv-python
+opencv-python>=4.8,<5  # tested with 4.x
 streamlit
 PyYAML
 pandas
 numpy
 scikit-image
 psycopg[binary]>=3.2
+dlib-bin  # prebuilt dlib: face detection + landmarks for face enhancement

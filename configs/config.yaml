@@ -16,8 +16,8 @@ restoration:
   output_dir: data/outputs/restoration
   # Optional models, e.g. FSRCNN_x2.pb / FSRCNN_x4.pb for upscaling (Lanczos is used without them).
   models_dir: weights/restoration
-  # Scratch segmentation model (phase 2): dataset from scripts/make_damage_dataset.py,
-  # trained with scripts/train_damage_seg.py (on Colab), best.pt copied to `weights`.
+  # Training settings of the earlier scratch segmentation model (scripts/train_damage_seg.py only;
+  # the dashboard no longer uses it).
   damage_model:
     dataset_yaml: data/processed/damage_seg/data.yaml
     base_model: yolov8n-seg.pt
@@ -26,27 +26,19 @@ restoration:
     batch: 16
     run_name: damage_seg
     weights: weights/restoration/damage_seg.pt
-  # Trained damage detector (src/restoration/damage_model.py). Used by the repair step
-  # together with the scratch U-Net (it finds thin straight scratches and dust the U-Net misses).
-  damage_detector:
-    weights: weights/restoration/damage_seg_v2.pt
-    conf: 0.1       # default threshold; held-out real photos: IoU 0.326 at 0.1 vs 0.153 at 0.25
-    imgsz: 640      # same size the model was trained at
-    max_det: 1000   # old photos can have hundreds of dust specks; Ultralytics' default is 300
-    dilate: 1       # px added around the mask so inpainting covers the scratch edges
-    device: cpu
-  # Scratch U-Net + restoration network (VAE + latent mapping), inference only,
-  # weights from scripts/download_old_photo_model.py (src/restoration/old_photo_model/).
-  # Used by the repair step's "model" option (scratch detection + filling). Without the files
-  # the repair step uses the classical detector.
+  # Pretrained old-photo restoration model, inference only (src/restoration/old_photo_model/),
+  # weights from scripts/download_old_photo_model.py. The repair step runs its four stages:
+  # scratch U-Net, restoration network, face enhancement (dlib + face network), blending.
+  # Without the files the repair step is unavailable.
   old_photo_model:
     weights_dir: weights/restoration/old_photo_model
     max_side: 1024           # longer side the model runs at; 1216x832 photo on i5-8265U: 1024 ~2 min, 768 ~1 min, 640 ~45 s (blurrier)
     detection_threshold: 0.3 # scratch probability threshold (original 0.4; 0.3 catches 56% vs 54% of real damage)
     mask_dilation: 3         # 3x3 dilation iterations of the scratch mask (original value)
+    face_scale: 1.3          # face alignment scale (original value)
     device: cpu
   # Analysis thresholds that turn a measurement into a suggested step (see src/restoration/analysis.py).
-  # scratch_ratio: share marked by the trained detectors above which repair is suggested (see analysis.py).
+  # scratch_ratio: share marked by the scratch U-Net above which repair is suggested (see analysis.py).
   suggestion_thresholds:
     blur_sharpness: 120.0
     noise_sigma: 2.0
@@ -57,8 +49,8 @@ restoration:
     low_resolution_side: 900
   # Default parameters of each step (the dashboard starts from these).
   defaults:
-    # detector model = scratch U-Net + damage_seg_v2; method telea | ns | model (restoration network, slow)
-    repair: {detector: model, conf: 0.3, sensitivity: 0.5, method: telea, radius: 5}
+    # conf: scratch U-Net threshold; faces: run face enhancement (stages 3-4) when its files are present
+    repair: {conf: 0.3, faces: true}
     denoise: {strength: 5.0}
     white_balance: {strength: 1.0}
     contrast: {clip_limit: 0.0, stretch: true, saturation: 1.0}
